@@ -53,6 +53,7 @@ class Scan:
     refl: dict[str, np.ndarray] = field(default_factory=dict)
     land_mask: np.ndarray | None = None
     elevation_m: np.ndarray | None = None
+    refl_hr: dict[str, np.ndarray] = field(default_factory=dict)  # B03 ความละเอียดเต็ม 0.5 km + lat / lon ของกริดนั้น (ถ้ามี)
     quality_ok: bool = True
     _cache: dict = field(default_factory=dict, repr=False)
 
@@ -231,6 +232,11 @@ def read_ahi_hsd(filenames: Iterable[str | Path], cfg: dict) -> Scan:
     if vis:
         scn.load(vis, calibration="reflectance")
     scn = scn.crop(ll_bbox=(d["lon_min"], d["lat_min"], d["lon_max"], d["lat_max"]))
+    hr = {}
+    if "B03" in vis:                             # เก็บ B03 0.5 km ไว้ก่อนเฉลี่ย (ยอดเมฆจากเงา, อุณหภูมิยอดเมฆพิกเซลย่อย)
+        lo3, la3 = scn["B03"].attrs["area"].get_lonlats()
+        hr = {"B03": np.asarray(scn["B03"].values, dtype=np.float32) / 100.0,
+              "lat": np.asarray(la3, dtype=np.float32), "lon": np.asarray(lo3, dtype=np.float32)}
     if vis:                                      # B04 ละเอียด 1 km → เฉลี่ยลงกริด 2 km ของช่อง IR
         scn = scn.resample(scn.coarsest_area(), resampler="native")
 
@@ -238,7 +244,7 @@ def read_ahi_hsd(filenames: Iterable[str | Path], cfg: dict) -> Scan:
     bt = {b: np.asarray(scn[b].values, dtype=np.float32) for b in bands}
     refl = {b: np.asarray(scn[b].values, dtype=np.float32) / 100.0 for b in vis}      # % → สัดส่วน
     time = scn["B13"].attrs["start_time"]
-    scan = Scan(time=time, bt=bt, refl=refl, lat=lat.astype(np.float32), lon=lon.astype(np.float32))
+    scan = Scan(time=time, bt=bt, refl=refl, lat=lat.astype(np.float32), lon=lon.astype(np.float32), refl_hr=hr)
     return quality_check(prepare_geometry(scan, cfg))
 
 

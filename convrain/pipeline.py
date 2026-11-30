@@ -49,6 +49,7 @@ class ScanResult:
     points: pd.DataFrame | None = None           # เวลาฝนรายจุดใต้เมฆที่ติดตาม (เฉพาะเมื่อตั้ง timing.points_file)
     outlook: pd.DataFrame | None = None          # คำเตือน 3 ระดับ + เวลาฝนเริ่ม / หยุดพร้อมความมั่นใจ ทุกจุด
     rainmap: dict | None = None                  # แผนที่ฝนตอนนี้ (กริด + บริเวณฝนบนพื้น)
+    products: dict | None = None                 # ผลิตภัณฑ์เพิ่มจากส่วนทำนาย (scope/levels.py, scope/cloudlife.py, แผนที่ครูดาวเทียม)
     closed_tracks: pd.DataFrame | None = None    # track ที่ปิดใน scan นี้ (ใช้ทำ censor ตอนสร้าง label)
     timings_ms: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)
@@ -174,7 +175,7 @@ class ConvRainPipeline:
         self.prev_ir, self.prev_time = scan.ir.copy(), scan.time
         tm["total"] = _time.perf_counter() - t0
         return ScanResult(time=scan.time, document=doc, footprints=footprints, timeseries=ts, points=timing.points,
-                          outlook=timing.outlook, rainmap=timing.rainmap,
+                          outlook=timing.outlook, rainmap=timing.rainmap, products=timing.products,
                           closed_tracks=pd.DataFrame(closed_rows) if closed_rows else None,
                           timings_ms={k: round(v * 1000, 2) for k, v in tm.items()}, errors=errors)
 
@@ -296,7 +297,8 @@ class ConvRainPipeline:
         state = {"tracker": self.tracker, "motion_prev": self.motion.prev,
                  "prev_ir": self.prev_ir, "prev_time": self.prev_time,
                  "timing_book": self.timing.lineages.book, "timing_scans": scans,
-                 "timing_rainmap": self.timing.rainmap.past, "timing_point_features": self.timing.point_features}
+                 "timing_rainmap": self.timing.rainmap.past, "timing_point_features": self.timing.point_features,
+                 "timing_products": self.timing.products_state()}
         with open(path, "wb") as f:
             pickle.dump(state, f)
 
@@ -309,5 +311,6 @@ class ConvRainPipeline:
         self.timing.lineages.book = state.get("timing_book", {})
         self.timing.columns.scans = state.get("timing_scans", [])
         self.timing.rainmap.past = state.get("timing_rainmap", {})
+        self.timing.load_products_state(state.get("timing_products"))
         if state.get("timing_point_features") is not None:
             self.timing.point_features = state["timing_point_features"]

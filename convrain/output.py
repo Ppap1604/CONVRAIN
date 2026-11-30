@@ -223,7 +223,8 @@ def write_scan_outputs(out_dir: str | Path, doc: dict, footprints: dict[str, lis
                        timeseries: pd.DataFrame | None, write_json: bool = True,
                        points: pd.DataFrame | None = None,
                        outlook: pd.DataFrame | None = None,
-                       rainmap: dict | None = None) -> dict[str, Path]:
+                       rainmap: dict | None = None,
+                       products: dict | None = None) -> dict[str, Path]:
     """
     โครงสร้างโฟลเดอร์
         out_dir/json/objects_<stamp>.json            เอกสารต่อ scan (หัวข้อ 9.5)
@@ -234,6 +235,7 @@ def write_scan_outputs(out_dir: str | Path, doc: dict, footprints: dict[str, lis
         out_dir/outlook/date=YYYY-MM-DD/outlook_<HHMM>.csv คำเตือน 3 ระดับ + เวลาฝนเริ่ม / หยุดพร้อมความมั่นใจ ทุกจุด (ถ้ามี)
         out_dir/rainmap/date=YYYY-MM-DD/rainmap_<HHMM>.npz แผนที่ฝนตอนนี้ทั้งภาพ (+ rainmap/grid.npz พิกัดของกริด)
         out_dir/geojson/rainnow_<stamp>.geojson       บริเวณที่ฝนกำลังตก (polygon บนพื้น แก้ parallax แล้ว)
+        ผลิตภัณฑ์เพิ่ม (products, ถ้ามี) ดู write_products()
     """
     out = Path(out_dir)
     t = pd.Timestamp(doc["scan_time"])
@@ -266,10 +268,13 @@ def write_scan_outputs(out_dir: str | Path, doc: dict, footprints: dict[str, lis
 
     if rainmap is not None:
         paths.update(write_rainmap(out, rainmap, t, stamp))
+    if products:
+        paths.update(write_products(out, products, t, stamp))
     return paths
 
 
-def write_rainmap(out: Path, rm: dict, t: pd.Timestamp, stamp: str) -> dict[str, Path]:
+def write_rainmap(out: Path, rm: dict, t: pd.Timestamp, stamp: str, folder: str = "rainmap",
+                  geo: str = "rainnow") -> dict[str, Path]:
     """
     แผนที่ฝนตอนนี้
         rainmap/grid.npz                      lat, lon (ตำแหน่งที่ดาวเทียมเห็น), lat_ground, lon_ground (ตำแหน่งบนพื้น
@@ -278,7 +283,7 @@ def write_rainmap(out: Path, rm: dict, t: pd.Timestamp, stamp: str) -> dict[str,
         geojson/rainnow_<stamp>.geojson       บริเวณฝน: polygon บนพื้น + area_km2, rain_prob_max / mean, mode
     """
     paths: dict[str, Path] = {}
-    d = out / "rainmap"
+    d = out / folder
     d.mkdir(parents=True, exist_ok=True)
     g = d / "grid.npz"
     if not g.exists() or np.load(g)["lat"].shape != rm["p"].shape:
@@ -286,15 +291,61 @@ def write_rainmap(out: Path, rm: dict, t: pd.Timestamp, stamp: str) -> dict[str,
                             lat_ground=rm["lat_ground"], lon_ground=rm["lon_ground"])
     dd = d / f"date={t:%Y-%m-%d}"
     dd.mkdir(parents=True, exist_ok=True)
-    p = dd / f"rainmap_{t:%H%M}.npz"
+    p = dd / f"{folder}_{t:%H%M}.npz"
     np.savez_compressed(p, rain_prob_pct=np.clip(np.rint(rm["p"] * 100), 0, 100).astype(np.uint8),
                         raining=np.asarray(rm["raining"], bool), day_mode=np.asarray(rm["daylit"], bool),
                         scan_time=np.array(t.strftime("%Y-%m-%dT%H:%M:%SZ")))
-    paths["rainmap"] = p
+    paths[folder] = p
     (out / "geojson").mkdir(parents=True, exist_ok=True)
-    p = out / "geojson" / f"rainnow_{stamp}.geojson"
+    p = out / "geojson" / f"{geo}_{stamp}.geojson"
     p.write_text(json.dumps({"type": "FeatureCollection", "features": rm.get("areas", [])}), encoding="utf-8")
-    paths["rainnow"] = p
+    paths[geo] = p
+    return paths
+
+
+def write_products(out: Path, pr: dict, t: pd.Timestamp, stamp: str) -> dict[str, Path]:
+    """
+    ผลิตภัณฑ์เพิ่มของส่วนทำนาย
+        rainmap_satellite/…, geojson/rainnow_satellite_<stamp>.geojson   แผนที่ฝนตอนนี้ที่ปรับเทียบด้วย GPM DPR (รูปแบบเดียวกับ rainmap)
+        levels/date=YYYY-MM-DD/levels_HHMM.npz    level_code บนพื้น (0 = ไม่ถึง 24 dBZ, 1 = 24, 2 = 33, 3 = 41 dBZ), scan_time
+        geojson/levels_<stamp>.geojson            บริเวณของแต่ละระดับบนพื้น
+        level_warnings/date=YYYY-MM-DD/level_warnings_HHMM.csv   ระดับตอนนี้ + เวลาแรกที่แต่ละระดับจะถึงจุด (10–120 นาที)
+        cloudlife/date=YYYY-MM-DD/cloudlife_HHMM.csv             ชีวิตที่เหลือ / การขยายตัว / การเย็นลงของเมฆที่ติดตาม
+        rain_amount/date=YYYY-MM-DD/rain_amount_HHMM.csv         ความน่าจะเป็นที่ฝนรวม 60 นาทีข้างหน้าที่จุด ≥ 1 / 5 / 10 mm
+        heavy_rain/date=YYYY-MM-DD/heavy_rain_HHMM.csv           ธงฝนแรงตอนนี้ของเมฆที่ติดตาม (p_obj)
+        turrets/…, turret_points/…                               ยอดเมฆที่พุ่งจากเงาใน B03 (กลางวัน) และธงยอดสูงที่จุด
+        cloudtop_subpixel/date=YYYY-MM-DD/cloudtop_subpixel_HHMM.npz   อุณหภูมิยอดเมฆที่แก้ผลพิกเซลย่อย (K) และ F
+    """
+    paths: dict[str, Path] = {}
+    if pr.get("rainmap_satellite") is not None:
+        paths.update(write_rainmap(out, pr["rainmap_satellite"], t, stamp, folder="rainmap_satellite", geo="rainnow_satellite"))
+    lv = pr.get("levels")
+    if lv is not None:
+        d = out / "levels" / f"date={t:%Y-%m-%d}"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"levels_{t:%H%M}.npz"
+        np.savez_compressed(p, level_code=np.asarray(lv["code"], np.uint8), levels_dbz=np.asarray(lv["levels_dbz"]),
+                            scan_time=np.array(t.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        paths["levels"] = p
+        (out / "geojson").mkdir(parents=True, exist_ok=True)
+        p = out / "geojson" / f"levels_{stamp}.geojson"
+        p.write_text(json.dumps({"type": "FeatureCollection", "features": lv.get("areas", [])}), encoding="utf-8")
+        paths["levels_geojson"] = p
+    ct = pr.get("cloudtop_subpixel")
+    if ct is not None:
+        d = out / "cloudtop_subpixel" / f"date={t:%Y-%m-%d}"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"cloudtop_subpixel_{t:%H%M}.npz"
+        np.savez_compressed(p, T_cloud=ct["T_cloud"], F=ct["F"], scan_time=np.array(t.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        paths["cloudtop_subpixel"] = p
+    for name in ("level_warnings", "cloudlife", "rain_amount", "heavy_rain", "turrets", "turret_points"):
+        df = pr.get(name)
+        if df is not None and len(df):
+            d = out / name / f"date={t:%Y-%m-%d}"
+            d.mkdir(parents=True, exist_ok=True)
+            p = d / f"{name}_{t:%H%M}.csv"
+            df.to_csv(p, index=False, date_format="%Y-%m-%dT%H:%M:%SZ", float_format="%.4g")
+            paths[name] = p
     return paths
 
 

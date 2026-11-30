@@ -88,6 +88,14 @@ timing:
   warn_threshold: 0.5       # P(ฝนเริ่มภายใน 30 นาที) ที่ออกคำเตือน
   points_file: null         # CSV (key, lat, lon) ของจุดที่ต้องการผลรายจุด; null = รายวัตถุอย่างเดียว
   params_file: null         # JSON ค่าคงที่จาก scripts/calibrate_timing.py; null = ค่าที่ติดมากับโค้ด
+  rainmap_satellite: true   # แผนที่ฝนตอนนี้อีกชุด ปรับเทียบด้วยเรดาร์บนดาวเทียม GPM DPR (มีค่าคงที่เฉพาะ thailand)
+  levels: true              # ระดับความแรงฝน 24 / 33 / 41 dBZ + เวลาที่แต่ละระดับจะถึงจุด (GPM DPR, เฉพาะ thailand)
+  cloudlife: true           # อนาคตของเมฆที่ติดตาม: ชีวิตที่เหลือ / การขยายตัว / การเย็นลงของยอดเมฆ
+  rain_amount: true         # ฝนรวม 60 นาทีข้างหน้าที่จุด ≥ 1 / 5 / 10 mm (เฉพาะ thailand, ต้องมี points_file)
+  stop_v2: true             # ข้อความฝนหยุดแบบเพิ่มตัวแปร N9 + B03 + การบางลงของเมฆ (outlook_<ภูมิภาค>_v2.json, เฉพาะ thailand)
+  heavy_rain: true          # ธงฝนแรงตอนนี้ของเมฆที่ติดตาม (เฉพาะ thailand)
+  turret: true              # ยอดเมฆที่พุ่งจากเงาในภาพ B03 0.5 km ตอนกลางวัน (เฉพาะ thailand)
+  subpixel_cloudtop: true   # อุณหภูมิยอดเมฆที่แก้ผลพิกเซลย่อยด้วย B03 0.5 km ตอนกลางวัน
 
 # ---------- ขั้น 6: Intensity / lifecycle (หัวข้อ 9) ----------
 intensity:
