@@ -110,7 +110,7 @@ def main() -> None:
                 print(f"{t:%Y-%m-%d %H:%M} ผิดพลาด: {exc}")
                 continue
             if not res.skipped:
-                write_scan_outputs(out, res.document, res.footprints, res.timeseries, points=res.points, outlook=res.outlook, rainmap=res.rainmap)
+                write_scan_outputs(out, res.document, res.footprints, res.timeseries, points=res.points, outlook=res.outlook, rainmap=res.rainmap, products=res.products)
             pipe.save_state(state)
 
             ts = res.timeseries
