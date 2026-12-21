@@ -2,400 +2,314 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CONVRAIN — Precision Satellite Convective Nowcasting Platform</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#101110">
+  <script>
+    try {
+      if (localStorage.getItem("convrain-theme") === "light") {
+        document.documentElement.dataset.theme = "light";
+        document.querySelector('meta[name="theme-color"]').content = "#F2EEE7";
+      }
+    } catch (e) {}
+  </script>
+  <title>CONVRAIN — พยากรณ์ฝนจากภาพถ่ายดาวเทียม</title>
 
-  <!-- Google Fonts: Plus Jakarta Sans, Prompt, JetBrains Mono (Earth Tone Minimalist) -->
+  <!-- Prompt covers Thai + Latin; JetBrains Mono for figures -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Prompt:wght@400;500;600&display=swap" rel="stylesheet">
 
-  <!-- Local Leaflet Vendor Assets -->
   <link rel="stylesheet" href="/static/vendor/leaflet.css">
-
-  <!-- Main Aero-Space & Glassmorphic Design System -->
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="deep-obsidian-theme">
+<body>
 
-  <!-- =================================================================
-       ZONE A: Top Telemetry & Pipeline Status Bar (SpaceX-inspired)
-  ================================================================== -->
-  <header class="zone-a-topbar">
-    <div class="telemetry-capsule" id="telemetry-bar" title="คลิกเพื่อเปิด SpaceX Mission Control Telemetry Modal">
-      <!-- Live Status Indicator -->
-      <div class="tel-item live-pulse-group">
-        <span class="live-dot pulse-green"></span>
-        <span class="tel-label text-emerald">LIVE TELEMETRY</span>
+  <header class="topbar">
+    <div class="telemetry-capsule">
+      <div class="tel-item" id="data-status" data-state="loading">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="data-status-text">กำลังโหลด</span>
       </div>
 
-      <div class="tel-divider"></div>
+      <span class="tel-divider" aria-hidden="true"></span>
 
-      <!-- Brand / System Title -->
-      <div class="tel-item brand-group">
+      <div class="tel-item">
         <span class="brand-badge">CONVRAIN</span>
-        <span class="brand-sub">HUD v2.0</span>
       </div>
 
-      <div class="tel-divider"></div>
+      <span class="tel-divider tel-optional" aria-hidden="true"></span>
+      <div class="tel-item tel-optional">
+        <span class="tel-dim">ดาวเทียม</span>
+        <span class="tel-val">Himawari-9 Band 13</span>
+      </div>
 
-      <!-- Satellite Band Info -->
+      <span class="tel-divider tel-optional" aria-hidden="true"></span>
+      <div class="tel-item tel-optional">
+        <span class="tel-dim">รอบล่าสุด</span>
+        <span class="tel-val font-mono" id="tel-scan-time">—</span>
+      </div>
+
+      <span class="tel-divider tel-optional" aria-hidden="true"></span>
+      <div class="tel-item tel-optional">
+        <span class="tel-dim">ประมวลผล</span>
+        <span class="tel-val font-mono" id="tel-latency">—</span>
+      </div>
+
+      <span class="tel-divider tel-optional" aria-hidden="true"></span>
+      <div class="tel-item tel-optional">
+        <span class="tel-dim">กลุ่มเมฆ</span>
+        <span class="tel-val font-mono" id="tel-active-cells">—</span>
+      </div>
+
+      <span class="tel-divider" aria-hidden="true"></span>
       <div class="tel-item">
-        <span class="tel-dim">SAT:</span>
-        <span class="tel-val" id="tel-sat-band">HIMAWARI-9 BAND 13 (10.4 μm)</span>
+        <span class="tel-dim">เตือนฝน</span>
+        <span class="tel-val font-mono tel-warn-val" id="tel-warnings">—</span>
       </div>
 
-      <div class="tel-divider"></div>
-
-      <!-- Scan Time -->
-      <div class="tel-item">
-        <span class="tel-dim">SCAN:</span>
-        <span class="tel-val font-mono" id="tel-scan-time">14:20 UTC (21:20 น.)</span>
-      </div>
-
-      <div class="tel-divider"></div>
-
-      <!-- Pipeline Latency -->
-      <div class="tel-item">
-        <span class="tel-dim">LATENCY:</span>
-        <span class="tel-val font-mono text-cyan" id="tel-latency">3.37s</span>
-        <span class="micro-badge">INFO</span>
-      </div>
-
-      <div class="tel-divider"></div>
-
-      <!-- Active Cells Detected -->
-      <div class="tel-item">
-        <span class="tel-dim">ACTIVE CELLS:</span>
-        <span class="tel-val font-mono text-cyan" id="tel-active-cells">683</span>
-      </div>
-
-      <div class="tel-divider"></div>
-
-      <!-- Convective Onset Warnings -->
-      <div class="tel-item">
-        <span class="tel-dim">WARNINGS:</span>
-        <span class="tel-val font-mono text-crimson" id="tel-warnings">27</span>
-      </div>
-
-      <div class="tel-divider"></div>
-
-      <!-- View Mode Switch: Operational vs Physics -->
-      <div class="tel-item mode-switch-group">
-        <button id="btn-toggle-view-mode" class="mode-btn" title="สลับระหว่าง Operational View (เตือนภัย) และ Physics/Research View (ค่าฟิสิกส์ชั้นสูง)">
-          <span id="lbl-view-mode">Operational View</span>
-          <span class="mode-arrow">⇄</span>
-        </button>
-      </div>
+      <button id="btn-open-telemetry" class="btn tel-btn" type="button" disabled title="ดูเวลาและสถานะของแต่ละขั้นตอนในไปป์ไลน์">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        <span>ไปป์ไลน์</span>
+      </button>
     </div>
   </header>
 
-  <!-- =================================================================
-       MAIN SCREEN LAYOUT (Zones B, C, E)
-  ================================================================== -->
-  <div class="hud-viewport-container">
+  <div class="hud-viewport">
+    <main id="map" class="map" aria-label="แผนที่กลุ่มเมฆ convective และเส้นทางเคลื่อนที่"></main>
 
-    <!-- ZONE B: Interactive WebGL Map Canvas -->
-    <main id="map" class="hud-map-canvas"></main>
-
-    <!-- Map Search & Quick Pinpoint Floating Bar -->
-    <div class="map-search-capsule">
-      <div class="search-input-group">
-        <span class="search-icon">🎯</span>
-        <input type="text" id="coord-search-input" placeholder="ป้อนพิกัด เช่น 13.7563, 100.5018 หรือเลือกเมือง" autocomplete="off">
-        <button id="btn-search-coords" class="search-btn">ล็อกเป้า</button>
-        <button id="btn-my-gps" class="gps-btn" title="ใช้พิกัด GPS ปัจจุบัน">📍 GPS</button>
+    <section class="map-search" aria-label="ค้นหาพิกัด">
+      <form id="search-form" class="search-form" novalidate>
+        <span class="search-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </span>
+        <input id="coord-search-input" type="text" inputmode="decimal" autocomplete="off"
+               aria-label="พิกัดละติจูดและลองจิจูด"
+               placeholder="ละติจูด, ลองจิจูด เช่น 13.7563, 100.5018">
+        <button type="submit" class="btn search-btn">ล็อกเป้า</button>
+        <button type="button" id="btn-my-gps" class="btn gps-btn">ตำแหน่งฉัน</button>
+      </form>
+      <p id="search-msg" class="inline-msg" role="status" hidden></p>
+      <div class="preset-location-chips" aria-label="จุดที่สนใจ">
+        <button type="button" class="chip" data-lat="13.7563" data-lon="100.5018">กรุงเทพฯ</button>
+        <button type="button" class="chip" data-lat="13.9130" data-lon="100.6550">สายไหม</button>
+        <button type="button" class="chip" data-lat="13.8050" data-lon="100.5900">ลาดพร้าว</button>
+        <button type="button" class="chip" data-lat="16.4250" data-lon="101.1550">เพชรบูรณ์</button>
+        <button type="button" class="chip" data-lat="18.7883" data-lon="98.9853">เชียงใหม่</button>
+        <button type="button" class="chip" data-lat="13.3611" data-lon="100.9847">ชลบุรี</button>
       </div>
-      <div class="preset-location-chips">
-        <button class="chip" data-lat="13.7563" data-lon="100.5018">กรุงเทพฯ</button>
-        <button class="chip" data-lat="13.9130" data-lon="100.6550">สายไหม (พหลฯ)</button>
-        <button class="chip" data-lat="13.8050" data-lon="100.5900">ลาดพร้าว / รัชดา</button>
-        <button class="chip" data-lat="16.4250" data-lon="101.1550">เพชรบูรณ์ (ฝนตก)</button>
-        <button class="chip" data-lat="18.7883" data-lon="98.9853">เชียงใหม่</button>
-        <button class="chip" data-lat="13.3611" data-lon="100.9847">ชลบุรี</button>
-      </div>
-    </div>
+    </section>
 
-    <!-- ZONE E: Left Floating Layer & Filter Pill -->
-    <aside class="zone-e-layer-pill" aria-label="Layer Controls">
-      <div class="layer-pill-header">
-        <span class="pill-dot"></span>
-        <span class="pill-title">HUD LAYERS</span>
-      </div>
+    <section id="app-state" class="app-state" role="status" aria-live="polite" hidden>
+      <h1 id="app-state-title">กำลังโหลดข้อมูล</h1>
+      <p id="app-state-desc"></p>
+      <button id="btn-retry" class="btn btn-primary" type="button">ลองอีกครั้ง</button>
+    </section>
 
-      <button id="btn-layer-ir" class="layer-pill-btn active" title="เปิด/ปิด แถบสีอุณหภูมิยอดเมฆ Himawari-9">
-        <span class="btn-icon">🌡️</span>
-        <span class="btn-label">IR Cloud Top (Tb)</span>
-      </button>
-
-      <button id="btn-layer-footprints" class="layer-pill-btn active" title="เปิด/ปิด ขอบเขตก้อนเมฆจริงบนพื้นดิน (True Ground Footprint)">
-        <span class="btn-icon">☁️</span>
-        <span class="btn-label">Ground Footprints</span>
-      </button>
-
-      <button id="btn-layer-parallax" class="layer-pill-btn active" title="เปิด/ปิด เส้นเวกเตอร์โยงตำแหน่ง Parallax Shift">
-        <span class="btn-icon">📐</span>
-        <span class="btn-label">Parallax Vectors</span>
-      </button>
-
-      <button id="btn-layer-motion" class="layer-pill-btn active" title="เปิด/ปิด เส้นทางและกรวยการเคลื่อนที่ 30-60m">
-        <span class="btn-icon">➔</span>
-        <span class="btn-label">Motion Trajectories</span>
-      </button>
-
-      <div class="pill-divider"></div>
-
-      <button id="btn-filter-warning" class="layer-pill-btn filter-btn" title="กรองแสดงเฉพาะก้อนเมฆที่ทริกเกอร์เตือนภัยฝนตก">
-        <span class="btn-icon">⚠️</span>
-        <span class="btn-label">Warning Cells Only</span>
-      </button>
-
-      <button id="btn-compare-parallax" class="layer-pill-btn special-btn" title="โหมดเปรียบเทียบ: เงาดาวเทียมดิบ (Dashed) vs พื้นดินจริง (Solid Glow)">
-        <span class="btn-icon">🔄</span>
-        <span class="btn-label">Compare Parallax</span>
-      </button>
-    </aside>
-
-    <!-- Convective Color Ramp & Status Legend (Bottom Right) -->
-    <div class="hud-legend-card">
-      <div class="legend-header-row">
-        <span class="legend-hdr-title">HIMAWARI-9 IR SPECTRUM (Tb)</span>
-        <span class="legend-tag">K</span>
-      </div>
-      <div class="legend-bar-container">
-        <div class="legend-bar"></div>
-        <div class="legend-labels">
-          <span>&gt;250K</span>
-          <span>240K</span>
-          <span>230K</span>
-          <span>210K</span>
-          <span>&lt;200K (OT)</span>
-        </div>
-      </div>
-      <div class="legend-sub-row">
-        <span class="dot dot-cyan"></span> <span>ปกติ / พัฒนาตัว</span>
-        <span class="dot dot-amber"></span> <span>เฝ้าระวัง</span>
-        <span class="dot dot-crimson"></span> <span>เตือนฝนตกทันที</span>
-      </div>
-    </div>
-
-    <!-- ZONE C: Right-Hand Precision Point Forecast Inspector Drawer -->
-    <aside id="inspector-drawer" class="zone-c-inspector" aria-label="Point Forecast Inspector">
-      <!-- Drawer Header Bar -->
-      <div class="drawer-header">
-        <div class="drawer-title-group">
-          <span class="drawer-tag">PRECISION POINT FORECAST</span>
-          <span class="drawer-coord-lbl" id="insp-coord-val">LAT: 13.7563 | LON: 100.5018</span>
-        </div>
-        <button id="btn-close-inspector" class="drawer-close-btn" title="ปิดแผงตรวจวัด">✕</button>
-      </div>
-
-      <div class="drawer-body">
-        <!-- 1. Hero Countdown Card -->
-        <div class="bento-hero-card" id="insp-hero-card">
-          <div class="hero-status-badge-row">
-            <span class="status-pill status-warning" id="insp-status-badge">RAIN ONSET WARNING</span>
-            <span class="confidence-text" id="insp-conf-badge">Confidence: 88%</span>
-          </div>
-          <h2 class="hero-headline" id="insp-headline">คาดการณ์ฝนเริ่มตกในอีก 25 นาที (ETA 14:45 UTC)</h2>
-          <div class="confidence-progress-bar">
-            <div class="confidence-fill" id="insp-conf-bar" style="width: 88%;"></div>
-          </div>
-          <div class="hero-eta-sub" id="insp-eta-sub">เวลาท้องถิ่นไทย: 21:45 น. | ระยะห่างจากแกนเมฆ: 12.4 กม.</div>
-        </div>
-
-        <!-- 2. Parallax & Tracking Badge -->
-        <div class="parallax-badge-card">
-          <div class="badge-icon">🛰️ ➔ 🎯</div>
-          <div class="badge-content">
-            <div class="badge-id-row">
-              <span class="badge-track-id" id="insp-track-id">Track ID: #CR-20261014-089</span>
-              <span class="badge-corrected-tag">Parallax Shift Corrected</span>
-            </div>
-            <div class="badge-shift-desc" id="insp-shift-desc">
-              ปรับแก้พิกัดตกกระทบพื้นดิน: <strong>18.8 km SW</strong> (True Ground Footprint)
-            </div>
-          </div>
-        </div>
-
-        <!-- 3. Apple Bento Grid Metrics (4 Cards) -->
-        <div class="apple-bento-grid">
-          <!-- Card 1: Cloud-Top Temp -->
-          <div class="bento-card">
-            <div class="card-label">CLOUD-TOP TEMP (Tb Min)</div>
-            <div class="card-value-row">
-              <span class="card-main-val font-mono" id="insp-tb-min">204.5 K</span>
-              <span class="card-sub-val font-mono" id="insp-tb-c">(-68.6 °C)</span>
-            </div>
-            <div class="card-trend text-cyan">↓ แนวโน้มยอดเมฆเย็นจัดต่อเนื่อง</div>
-          </div>
-
-          <!-- Card 2: Cooling Rate (dTb/dt) -->
-          <div class="bento-card">
-            <div class="card-label">COOLING RATE (dTb/dt)</div>
-            <div class="card-value-row">
-              <span class="card-main-val font-mono text-crimson" id="insp-cooling-rate">-1.8 K/min</span>
-            </div>
-            <div class="card-trend text-crimson">⚡ Strong Updraft (ลมพัดขึ้นรุนแรง)</div>
-          </div>
-
-          <!-- Card 3: Area Expansion -->
-          <div class="bento-card">
-            <div class="card-label">AREA EXPANSION</div>
-            <div class="card-value-row">
-              <span class="card-main-val font-mono text-amber" id="insp-area-growth">+145 km²</span>
-              <span class="card-sub-val">/10m</span>
-            </div>
-            <div class="card-trend text-amber">พื้นที่เมฆรวม: <span id="insp-area-total">1,240 km²</span></div>
-          </div>
-
-          <!-- Card 4: Cell Velocity -->
-          <div class="bento-card">
-            <div class="card-label">CELL VELOCITY (ADVECTION)</div>
-            <div class="card-value-row">
-              <span class="card-main-val font-mono text-cyan" id="insp-velocity">32 km/h</span>
-              <span class="card-sub-val" id="insp-direction">➔ ENE</span>
-            </div>
-            <div class="card-trend">ทิศทาง: <span id="insp-dir-deg">68.8° (ตะวันออกเฉียงเหนือ)</span></div>
-          </div>
-        </div>
-
-        <!-- 4. Micro-Timeseries Chart -->
-        <div class="micro-chart-card">
-          <div class="chart-header-row">
-            <span class="chart-title">MICRO-TIMESERIES EVOLUTION (Tb vs Onset Probability)</span>
-            <div class="chart-legend-row">
-              <span class="legend-line line-tb"></span> <span>Tb Min (K)</span>
-              <span class="legend-line line-prob"></span> <span>Onset Prob (%)</span>
-            </div>
-          </div>
-          <div class="chart-canvas-wrapper">
-            <svg id="micro-chart-svg" class="micro-chart-svg" viewBox="0 0 380 140" preserveAspectRatio="none">
-              <!-- Grid lines & content rendered dynamically by app.js -->
-            </svg>
-            <div id="chart-tooltip" class="chart-tooltip hidden"></div>
-          </div>
-          <div class="chart-footer-row">
-            <span id="chart-time-start">13:50</span>
-            <span class="threshold-marker">-- เกณฑ์เตือน Onset Risk &gt; 50% --</span>
-            <span id="chart-time-end">14:20</span>
-          </div>
-        </div>
-
-        <!-- 5. Action Buttons -->
-        <div class="drawer-actions-row">
-          <button id="btn-export-csv" class="action-btn action-export">
-            <span>📥 Export CSV</span>
-          </button>
-          <button id="btn-track-log" class="action-btn action-log">
-            <span>📜 Track Life-Log</span>
+    <aside class="layer-panel" aria-label="เลเยอร์แผนที่">
+      <div class="panel-header">
+        <span class="panel-title">เลเยอร์</span>
+        <div class="zoom-group">
+          <button id="btn-zoom-in" class="icon-btn" type="button" aria-label="ซูมเข้า">+</button>
+          <button id="btn-zoom-out" class="icon-btn" type="button" aria-label="ซูมออก">−</button>
+          <button id="btn-theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="สลับเป็นธีมสว่าง" aria-pressed="false">
+            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"/></svg>
           </button>
         </div>
       </div>
+
+      <div class="layer-list">
+        <button id="btn-layer-footprints" class="layer-btn" type="button" aria-pressed="true">ขอบเขตก้อนเมฆบนพื้นดิน</button>
+        <button id="btn-layer-parallax" class="layer-btn" type="button" aria-pressed="true">เวกเตอร์ Parallax</button>
+        <button id="btn-layer-motion" class="layer-btn" type="button" aria-pressed="true">ทิศทางการเคลื่อนที่</button>
+        <button id="btn-filter-warning" class="layer-btn filter-btn" type="button" aria-pressed="false">เฉพาะเซลล์เตือนฝน</button>
+        <button id="btn-compare-parallax" class="layer-btn" type="button" aria-pressed="false">เทียบตำแหน่งก่อน-หลังแก้ Parallax</button>
+      </div>
+
+      <p class="panel-footnote">แผนที่ © Esri</p>
     </aside>
 
+    <section class="legend-card" aria-label="สเกลอุณหภูมิยอดเมฆ">
+      <span class="legend-title">อุณหภูมิยอดเมฆ (Himawari-9 Band 13)</span>
+      <div class="legend-bar" role="img" aria-label="สเกลจากอุ่นกว่า 250 เคลวิน ถึงต่ำกว่า 200 เคลวิน"></div>
+      <div class="legend-labels">
+        <span>&gt;250K</span>
+        <span>240K</span>
+        <span>230K</span>
+        <span>210K</span>
+        <span>&lt;200K</span>
+      </div>
+      <div class="legend-sub">
+        <span><i class="dot dot-info"></i>ปกติ / กำลังพัฒนา</span>
+        <span><i class="dot dot-watch"></i>เฝ้าระวัง</span>
+        <span><i class="dot dot-warn"></i>เตือนฝนตก</span>
+      </div>
+    </section>
+
+    <aside id="inspector-drawer" class="inspector" role="dialog" aria-modal="false" aria-labelledby="insp-title" aria-hidden="true">
+      <div class="inspector-header">
+        <div>
+          <h2 id="insp-title" class="inspector-title">พยากรณ์เฉพาะจุด</h2>
+          <p class="inspector-coords font-mono" id="insp-coord-val">—</p>
+        </div>
+        <button id="btn-close-inspector" class="icon-btn" type="button" aria-label="ปิดแผงพยากรณ์">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="inspector-body">
+        <p id="insp-error" class="inline-msg" role="alert" hidden></p>
+
+        <section class="hero-card" id="insp-hero-card" aria-live="polite">
+          <div class="hero-top">
+            <span class="status-pill status-clear" id="insp-status-badge">—</span>
+            <span class="hero-conf font-mono" id="insp-conf-badge">—</span>
+          </div>
+          <p class="hero-headline" id="insp-headline">—</p>
+          <div class="confidence-track" aria-hidden="true">
+            <div class="confidence-fill" id="insp-conf-bar" data-state="clear"></div>
+          </div>
+          <p class="hero-sub" id="insp-eta-sub">—</p>
+        </section>
+
+        <section class="track-card" aria-label="การแก้ไขตำแหน่ง Parallax">
+          <div class="track-row">
+            <span class="track-id font-mono" id="insp-track-id">Track ID: —</span>
+            <span class="tag" id="insp-parallax-tag">แก้ Parallax แล้ว</span>
+          </div>
+          <p class="track-desc" id="insp-shift-desc">—</p>
+        </section>
+
+        <section class="metric-grid" aria-label="ค่าฟิสิกส์กลุ่มเมฆ">
+          <div class="metric-card">
+            <span class="metric-label">อุณหภูมิยอดเมฆต่ำสุด</span>
+            <div class="metric-value-row">
+              <span class="metric-value font-mono" id="insp-tb-min">—</span>
+              <span class="metric-sub font-mono" id="insp-tb-c">—</span>
+            </div>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">อัตราเย็นลง (dTb/dt)</span>
+            <div class="metric-value-row">
+              <span class="metric-value font-mono" id="insp-cooling-rate">—</span>
+            </div>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">การขยายพื้นที่ (10 นาที)</span>
+            <div class="metric-value-row">
+              <span class="metric-value font-mono" id="insp-area-growth">—</span>
+            </div>
+            <span class="metric-note">พื้นที่รวม <span class="font-mono" id="insp-area-total">—</span></span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">ความเร็วการเคลื่อนที่</span>
+            <div class="metric-value-row">
+              <span class="metric-value font-mono" id="insp-velocity">—</span>
+              <span class="metric-sub" id="insp-direction">—</span>
+            </div>
+            <span class="metric-note">ทิศทาง <span class="font-mono" id="insp-dir-deg">—</span></span>
+          </div>
+        </section>
+
+        <section class="chart-card" aria-label="กราฟย้อนหลัง">
+          <h3 class="chart-title">ย้อนหลัง: อุณหภูมิยอดเมฆและโอกาสเกิดฝน</h3>
+          <div class="chart-legend">
+            <span><i class="legend-line line-tb"></i>อุณหภูมิยอดเมฆต่ำสุด (K)</span>
+            <span><i class="legend-line line-prob"></i>โอกาสเกิดฝน (%)</span>
+          </div>
+          <svg id="micro-chart-svg" class="micro-chart-svg" viewBox="0 0 380 150" preserveAspectRatio="xMidYMid meet" role="img" aria-label="กราฟย้อนหลังอุณหภูมิยอดเมฆและโอกาสเกิดฝน"></svg>
+          <div class="chart-footer">
+            <span id="chart-time-start" class="font-mono">—</span>
+            <span class="chart-threshold">เส้นประ = เกณฑ์ 50%</span>
+            <span id="chart-time-end" class="font-mono">—</span>
+          </div>
+        </section>
+
+        <div class="inspector-actions">
+          <button id="btn-export-csv" class="btn btn-primary" type="button" disabled title="เลือกกลุ่มเมฆบนแผนที่ก่อนส่งออก">ส่งออก CSV ของเส้นทางนี้</button>
+        </div>
+      </div>
+    </aside>
   </div>
 
-  <!-- =================================================================
-       ZONE D: Bottom Temporal Scrubber & Nowcast Timeline (Windy + Apple)
-  ================================================================== -->
-  <footer class="zone-d-timeline-dock">
-    <div class="player-controls-group">
-      <button id="btn-timeline-prev" class="ctrl-btn" title="ย้อนกลับ 1 รอบเวลา (10 นาที)">⏮</button>
-      <button id="btn-timeline-play" class="ctrl-btn play-btn" title="เล่นภาพเคลื่อนไหว">▶</button>
-      <button id="btn-timeline-next" class="ctrl-btn" title="ไปข้างหน้า 1 รอบเวลา (10 นาที)">⏭</button>
-      <div class="speed-selector">
-        <button class="speed-btn active" data-speed="1">1x</button>
-        <button class="speed-btn" data-speed="2">2x</button>
-        <button class="speed-btn" data-speed="5">5x</button>
+  <footer class="timeline-dock" aria-label="ไทม์ไลน์การพยากรณ์">
+    <div class="player-controls">
+      <button id="btn-timeline-prev" class="icon-btn" type="button" aria-label="ย้อนกลับ 1 รอบ" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <button id="btn-timeline-play" class="play-btn" type="button" aria-label="เล่นไทม์ไลน์" aria-pressed="false" disabled>
+        <svg class="icon icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7-11-7Z"/></svg>
+        <svg class="icon icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>
+      </button>
+      <button id="btn-timeline-next" class="icon-btn" type="button" aria-label="ไปข้างหน้า 1 รอบ" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <div class="speed-selector" role="group" aria-label="ความเร็วการเล่น">
+        <button class="speed-btn active" type="button" data-speed="1" aria-pressed="true">1x</button>
+        <button class="speed-btn" type="button" data-speed="2" aria-pressed="false">2x</button>
+        <button class="speed-btn" type="button" data-speed="5" aria-pressed="false">5x</button>
       </div>
     </div>
 
-    <div class="scrubber-track-group">
-      <div class="scrubber-zone-labels">
-        <div class="zone-label-observed">
-          <span class="label-dot dot-cyan"></span>
-          <span>OBSERVED HIMAWARI-9 (PAST 3H)</span>
-        </div>
-        <div class="zone-label-now">
-          <span class="now-pill" id="lbl-now-marker">NOW [14:20 UTC]</span>
-        </div>
-        <div class="zone-label-forecast">
-          <span class="label-dot dot-crimson"></span>
-          <span>NOWCAST FORECAST (+60M)</span>
-        </div>
+    <div class="scrubber">
+      <div class="scrubber-zones" aria-hidden="true">
+        <span class="zone-observed"><i class="dot dot-info"></i>อดีต 3 ชม.</span>
+        <span class="now-pill" id="lbl-now-marker">NOW —</span>
+        <span class="zone-forecast"><i class="dot dot-warn"></i>คาดการณ์ +60 น.</span>
       </div>
-
-      <div class="slider-wrapper">
-        <input type="range" id="timeline-scrubber" class="timeline-range-slider" min="0" max="29" value="24" step="1">
-        <div class="slider-ticks" id="slider-ticks-container"></div>
-      </div>
-
-      <div class="scrubber-meta-row">
-        <span id="slider-stamp-display" class="slider-time-badge font-mono">14:20 UTC (21:20 น.)</span>
-        <span id="slider-step-desc" class="slider-sub-text">สแกนจริงจากดาวเทียม Himawari-9 รอบล่าสุด</span>
-        <span id="slider-mode-badge" class="slider-mode-tag">REALTIME SCAN</span>
+      <input type="range" id="timeline-scrubber" class="timeline-slider" min="0" max="0" value="0" step="1" aria-label="เลือกรอบเวลา" disabled>
+      <div class="scrubber-meta">
+        <span id="slider-stamp-display" class="scrubber-time font-mono">—</span>
+        <span id="slider-step-desc" class="scrubber-desc">—</span>
+        <span id="slider-mode-badge" class="scrubber-tag">—</span>
       </div>
     </div>
   </footer>
 
-  <!-- =================================================================
-       SPACEX MISSION CONTROL TELEMETRY MODAL (Scenario 3)
-  ================================================================== -->
-  <div id="mission-control-modal" class="hud-modal-backdrop hidden">
-    <div class="hud-modal-card">
+  <div id="mission-control-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-hidden="true">
+    <div class="modal-card">
       <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-sub">SPACEX MISSION CONTROL TELEMETRY</span>
-          <h3 class="modal-title">CONVRAIN PIPELINE STAGE LATENCY &amp; HEALTH</h3>
-        </div>
-        <button id="btn-close-modal" class="modal-close-btn">✕</button>
+        <h2 id="modal-title" class="modal-title">สถานะไปป์ไลน์ประมวลผล</h2>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="ปิดหน้าต่างสถานะระบบ">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
       </div>
 
       <div class="modal-body">
-        <div class="modal-summary-grid">
-          <div class="sum-box">
-            <span class="sum-lbl">TOTAL PIPELINE LATENCY</span>
-            <span class="sum-val font-mono text-cyan" id="modal-total-latency">3.37s (3,372 ms)</span>
+        <div class="summary-grid">
+          <div class="summary-box">
+            <span class="summary-label">เวลาไปป์ไลน์รวม</span>
+            <span class="summary-value font-mono" id="modal-total-latency">—</span>
           </div>
-          <div class="sum-box">
-            <span class="sum-lbl">ACTIVE CONVECTIVE TRACKS</span>
-            <span class="sum-val font-mono text-emerald" id="modal-active-tracks">683 Cells</span>
+          <div class="summary-box">
+            <span class="summary-label">กลุ่มเมฆที่ติดตาม</span>
+            <span class="summary-value font-mono" id="modal-active-tracks">—</span>
           </div>
-          <div class="sum-box">
-            <span class="sum-lbl">IMMINENT RAIN ONSET WARNINGS</span>
-            <span class="sum-val font-mono text-crimson" id="modal-onset-warnings">27 Warnings</span>
+          <div class="summary-box">
+            <span class="summary-label">คำเตือนฝนเริ่มตก</span>
+            <span class="summary-value font-mono" id="modal-onset-warnings">—</span>
           </div>
-          <div class="sum-box">
-            <span class="sum-lbl">DOMAIN BOUNDARY BUFFER</span>
-            <span class="sum-val font-mono text-amber" id="modal-boundary-status">OK (Buffer Active)</span>
-          </div>
-        </div>
-
-        <!-- Stage 1-6 Latency Breakdown Bar Chart -->
-        <div class="modal-stages-section">
-          <div class="section-title">STAGE 1-6 EXECUTION BREAKDOWN (monitor_20261014.csv)</div>
-          <div class="stages-bars-container" id="stages-bars-container">
-            <!-- Populated dynamically by app.js -->
+          <div class="summary-box">
+            <span class="summary-label">ขอบเขตพื้นที่ประมวลผล</span>
+            <span class="summary-value font-mono" id="modal-boundary-status">—</span>
           </div>
         </div>
 
-        <!-- Domain Boundary Buffer Warning Log -->
-        <div class="modal-log-section">
-          <div class="section-title">DOMAIN BOUNDARY BUFFER LOG (OUT-OF-DOMAIN CELLS)</div>
-          <div class="log-terminal" id="boundary-log-terminal">
-            <div class="log-line text-cyan">[SYSTEM] Ingesting Himawari-9 Full Disk Segment S04...</div>
-            <div class="log-line text-emerald">[PIPELINE] Parallax Geometry &amp; Optical Flow Engines Online.</div>
-          </div>
-        </div>
+        <section>
+          <h3 class="section-title">เวลาของแต่ละขั้นตอน (Stage 1–6)</h3>
+          <div class="stages-list" id="stages-bars-container"></div>
+        </section>
+
+        <section>
+          <h3 class="section-title">บันทึกเซลล์ใกล้ขอบเขตพื้นที่</h3>
+          <div class="log-terminal" id="boundary-log-terminal"></div>
+        </section>
       </div>
     </div>
   </div>
 
-  <!-- Local Leaflet Vendor JS -->
   <script src="/static/vendor/leaflet.js"></script>
-
-  <!-- Application Frontend Controller -->
   <script src="/static/app.js"></script>
 </body>
 </html>

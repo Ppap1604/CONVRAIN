@@ -1,7 +1,5 @@
 /**
- * CONVRAIN Precision Satellite Convective Nowcasting Platform
- * UI/UX & Frontend Architecture Controller (SpaceX + Apple + Windy)
- * Zero-Page-Scroll Heads-Up Display (HUD)
+ * CONVRAIN — rain-nowcast HUD controller
  */
 
 (function () {
@@ -16,13 +14,11 @@
     currentStamp: null,
     scanData: null,
     selectedTrackId: null,
-    selectedPoint: { lat: 13.7563, lon: 100.5018 },
+    selectedPoint: null,
     isPlaying: false,
     playIntervalId: null,
     playSpeedMs: 1800,
-    viewMode: "operational", // "operational" | "physics"
     layers: {
-      irHeat: true,
       footprints: true,
       parallax: true,
       motion: true,
@@ -30,48 +26,60 @@
       warningOnly: false,
       compareParallax: false,
     },
+    pollId: null,
+    initialLockDone: false,
+    lastStampsKey: "",
   };
 
   // --------------------------------------------------------------------------
   // DOM References
   // --------------------------------------------------------------------------
   const dom = {
-    // Zone A
-    telemetryBar: document.getElementById("telemetry-bar"),
-    telSatBand: document.getElementById("tel-sat-band"),
+    // Top telemetry bar
+    dataStatus: document.getElementById("data-status"),
+    dataStatusText: document.getElementById("data-status-text"),
     telScanTime: document.getElementById("tel-scan-time"),
     telLatency: document.getElementById("tel-latency"),
     telActiveCells: document.getElementById("tel-active-cells"),
     telWarnings: document.getElementById("tel-warnings"),
-    btnToggleViewMode: document.getElementById("btn-toggle-view-mode"),
-    lblViewMode: document.getElementById("lbl-view-mode"),
+    btnOpenTelemetry: document.getElementById("btn-open-telemetry"),
+    btnThemeToggle: document.getElementById("btn-theme-toggle"),
 
-    // Zone B Map & Search
+    // Map & search
     mapContainer: document.getElementById("map"),
+    searchForm: document.getElementById("search-form"),
     coordSearchInput: document.getElementById("coord-search-input"),
-    btnSearchCoords: document.getElementById("btn-search-coords"),
+    searchMsg: document.getElementById("search-msg"),
     btnMyGps: document.getElementById("btn-my-gps"),
     presetChips: document.querySelectorAll(".preset-location-chips .chip"),
 
-    // Zone E Layers
-    btnLayerIr: document.getElementById("btn-layer-ir"),
+    // App state card
+    appState: document.getElementById("app-state"),
+    appStateTitle: document.getElementById("app-state-title"),
+    appStateDesc: document.getElementById("app-state-desc"),
+    btnRetry: document.getElementById("btn-retry"),
+
+    // Layer panel
+    btnZoomIn: document.getElementById("btn-zoom-in"),
+    btnZoomOut: document.getElementById("btn-zoom-out"),
     btnLayerFootprints: document.getElementById("btn-layer-footprints"),
     btnLayerParallax: document.getElementById("btn-layer-parallax"),
     btnLayerMotion: document.getElementById("btn-layer-motion"),
     btnFilterWarning: document.getElementById("btn-filter-warning"),
     btnCompareParallax: document.getElementById("btn-compare-parallax"),
 
-    // Zone C Inspector Drawer
+    // Inspector drawer
     inspectorDrawer: document.getElementById("inspector-drawer"),
     btnCloseInspector: document.getElementById("btn-close-inspector"),
     inspCoordVal: document.getElementById("insp-coord-val"),
-    inspHeroCard: document.getElementById("insp-hero-card"),
+    inspError: document.getElementById("insp-error"),
     inspStatusBadge: document.getElementById("insp-status-badge"),
     inspConfBadge: document.getElementById("insp-conf-badge"),
     inspHeadline: document.getElementById("insp-headline"),
     inspConfBar: document.getElementById("insp-conf-bar"),
     inspEtaSub: document.getElementById("insp-eta-sub"),
     inspTrackId: document.getElementById("insp-track-id"),
+    inspParallaxTag: document.getElementById("insp-parallax-tag"),
     inspShiftDesc: document.getElementById("insp-shift-desc"),
     inspTbMin: document.getElementById("insp-tb-min"),
     inspTbC: document.getElementById("insp-tb-c"),
@@ -82,13 +90,11 @@
     inspDirection: document.getElementById("insp-direction"),
     inspDirDeg: document.getElementById("insp-dir-deg"),
     microChartSvg: document.getElementById("micro-chart-svg"),
-    chartTooltip: document.getElementById("chart-tooltip"),
     chartTimeStart: document.getElementById("chart-time-start"),
     chartTimeEnd: document.getElementById("chart-time-end"),
     btnExportCsv: document.getElementById("btn-export-csv"),
-    btnTrackLog: document.getElementById("btn-track-log"),
 
-    // Zone D Timeline Scrubber
+    // Timeline dock
     btnTimelinePrev: document.getElementById("btn-timeline-prev"),
     btnTimelinePlay: document.getElementById("btn-timeline-play"),
     btnTimelineNext: document.getElementById("btn-timeline-next"),
@@ -99,7 +105,7 @@
     lblNowMarker: document.getElementById("lbl-now-marker"),
     speedButtons: document.querySelectorAll(".speed-btn"),
 
-    // Mission Control Modal
+    // Pipeline modal
     missionControlModal: document.getElementById("mission-control-modal"),
     btnCloseModal: document.getElementById("btn-close-modal"),
     modalTotalLatency: document.getElementById("modal-total-latency"),
@@ -120,6 +126,41 @@
   let layerMotionVectors = L.layerGroup();
   let layerReticle = L.layerGroup();
 
+  const baseMapTiles = {
+    dark: {
+      base: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      labels: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+    },
+    light: {
+      base: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      labels: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+    },
+  };
+  let baseMapLayer = null;
+  let labelLayer = null;
+
+  function initialTheme() {
+    return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  }
+
+  function setBaseMap(theme) {
+    if (!map) return;
+    if (baseMapLayer) map.removeLayer(baseMapLayer);
+    if (labelLayer) map.removeLayer(labelLayer);
+    const tiles = baseMapTiles[theme] || baseMapTiles.dark;
+    baseMapLayer = L.tileLayer(tiles.base, { maxZoom: 16 }).addTo(map);
+    labelLayer = L.tileLayer(tiles.labels, { pane: "labelsPane", maxZoom: 16 }).addTo(map);
+  }
+
+  function applyTheme(theme) {
+    const light = theme === "light";
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    dom.btnThemeToggle.setAttribute("aria-pressed", String(light));
+    dom.btnThemeToggle.setAttribute("aria-label", light ? "สลับเป็นธีมมืด" : "สลับเป็นธีมสว่าง");
+    document.querySelector('meta[name="theme-color"]').content = light ? "#F2EEE7" : "#101110";
+    setBaseMap(light ? "light" : "dark");
+  }
+
   function initMap() {
     map = L.map("map", {
       center: [14.5, 101.0],
@@ -136,25 +177,7 @@
     map.getPane("labelsPane").style.zIndex = "650";
     map.getPane("labelsPane").style.pointerEvents = "none";
 
-    // 1. High-Tech Dark Gray Canvas Base Map (Esri Canvas World Dark Gray)
-    const baseDark = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-      {
-        maxZoom: 16,
-      }
-    );
-
-    // 2. High-Tech Reference Labels & Boundary Lines (Sits above weather data in labelsPane)
-    const refLabels = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-      {
-        pane: "labelsPane",
-        maxZoom: 16,
-      }
-    );
-
-    baseDark.addTo(map);
-    refLabels.addTo(map);
+    setBaseMap(initialTheme());
 
     // Add layer groups to map
     layerRawFootprints.addTo(map);
@@ -179,21 +202,21 @@
   // --------------------------------------------------------------------------
   // SpaceX Target Reticle & Concentric Risk Rings
   // --------------------------------------------------------------------------
-  function lockTargetReticle(lat, lon) {
+  function lockTargetReticle(lat, lon, { focusInspector = true } = {}) {
     state.selectedPoint = { lat, lon };
     dom.coordSearchInput.value = `${lat}, ${lon}`;
     dom.inspCoordVal.textContent = `LAT: ${lat} | LON: ${lon}`;
 
     layerReticle.clearLayers();
 
-    // 1. Concentric Risk Rings (5 km and 10 km Earth Tone)
+    // 1. Concentric Risk Rings (5 km and 10 km)
     const ring5km = L.circle([lat, lon], {
       radius: 5000,
-      color: "rgba(212, 106, 76, 0.55)",
+      color: "rgba(222, 122, 94, 0.6)",
       weight: 1,
       dashArray: "4, 6",
       fill: true,
-      fillColor: "rgba(212, 106, 76, 0.08)",
+      fillColor: "rgba(222, 122, 94, 0.08)",
       interactive: false,
     });
 
@@ -210,7 +233,7 @@
     ring5km.addTo(layerReticle);
     ring10km.addTo(layerReticle);
 
-    // 2. Animated SpaceX Radar Reticle Icon
+    // 2. Locked Reticle Marker (tap/Enter reopens the point forecast)
     const reticleHtml = `
       <div class="spacex-reticle-container">
         <div class="reticle-outer-ring"></div>
@@ -229,84 +252,155 @@
       iconAnchor: [45, 45],
     });
 
-    L.marker([lat, lon], { icon: reticleIcon, interactive: false }).addTo(layerReticle);
+    const marker = L.marker([lat, lon], {
+      icon: reticleIcon,
+      bubblingMouseEvents: false,
+      keyboard: true,
+    }).addTo(layerReticle);
+    const markerEl = marker.getElement();
+    if (markerEl) markerEl.setAttribute("aria-label", "จุดล็อกเป้า เปิดพยากรณ์เฉพาะจุด");
+
+    marker.on("click", (e) => {
+      L.DomEvent.stopPropagation(e);
+      fetchPointNowcast(lat, lon, { open: true, focus: true });
+    });
 
     // 3. Trigger Point Nowcast API Call
-    fetchPointNowcast(lat, lon);
+    fetchPointNowcast(lat, lon, { open: true, focus: focusInspector });
   }
 
   // --------------------------------------------------------------------------
   // Data Fetching: Point Nowcast & Inspector Drawer
   // --------------------------------------------------------------------------
-  async function fetchPointNowcast(lat, lon) {
+  let inspectorReturnFocus = null;
+
+  function openInspector(moveFocus = false) {
+    dom.inspectorDrawer.classList.add("open");
+    dom.inspectorDrawer.setAttribute("aria-hidden", "false");
+    if (moveFocus) {
+      const active = document.activeElement;
+      if (active && active !== document.body && !dom.inspectorDrawer.contains(active)) {
+        inspectorReturnFocus = active;
+      }
+      dom.btnCloseInspector.focus();
+    }
+  }
+
+  function closeInspector() {
+    if (!dom.inspectorDrawer.classList.contains("open")) return;
+    dom.inspectorDrawer.classList.remove("open");
+    dom.inspectorDrawer.setAttribute("aria-hidden", "true");
+    const trigger = inspectorReturnFocus;
+    inspectorReturnFocus = null;
+    if (trigger && trigger !== document.body && trigger.isConnected) {
+      trigger.focus();
+    } else if (dom.inspectorDrawer.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+
+  function clearInspectorData() {
+    state.selectedTrackId = null;
+    dom.inspParallaxTag.hidden = true;
+    dom.btnExportCsv.disabled = true;
+    [
+      dom.inspConfBadge, dom.inspEtaSub, dom.inspTrackId, dom.inspShiftDesc,
+      dom.inspTbMin, dom.inspTbC, dom.inspCoolingRate, dom.inspAreaGrowth,
+      dom.inspAreaTotal, dom.inspVelocity, dom.inspDirection, dom.inspDirDeg,
+    ].forEach((el) => { el.textContent = "—"; });
+    dom.inspStatusBadge.className = "status-pill";
+    dom.inspStatusBadge.textContent = "—";
+    dom.inspHeadline.textContent = "—";
+    dom.inspConfBar.style.width = "0%";
+    dom.inspCoolingRate.dataset.tone = "";
+    dom.microChartSvg.innerHTML = "";
+    dom.chartTimeStart.textContent = "—";
+    dom.chartTimeEnd.textContent = "—";
+  }
+
+  async function fetchPointNowcast(lat, lon, { open = true, focus = false } = {}) {
     try {
       const stampParam = state.currentStamp ? `&stamp=${state.currentStamp}` : "";
       const res = await fetch(`/api/nowcast/point?lat=${lat}&lon=${lon}${stampParam}`);
-      if (!res.ok) throw new Error("Point nowcast failed");
+      if (!res.ok) throw new Error(`Point nowcast failed (${res.status})`);
       const data = await res.json();
+      dom.inspError.hidden = true;
       renderInspector(data);
+      if (open) openInspector(focus);
     } catch (err) {
       console.error("[Nowcast] Error:", err);
+      clearInspectorData();
+      dom.inspError.textContent = "พยากรณ์จุดนี้ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองล็อกจุดอีกครั้ง";
+      dom.inspError.hidden = false;
+      if (open) openInspector(focus);
     }
   }
 
   function renderInspector(data) {
-    dom.inspectorDrawer.classList.add("open");
 
     // Status & Severity Badge
     const severity = data.severity || "NORMAL";
     dom.inspStatusBadge.className = "status-pill";
     if (severity === "CRIMSON_WARNING") {
       dom.inspStatusBadge.classList.add("status-warning");
-      dom.inspStatusBadge.textContent = "RAINFALL ONSET WARNING";
-      dom.inspConfBar.style.background = "linear-gradient(90deg, #D99B52, #D46A4C)";
+      dom.inspStatusBadge.textContent = "เตือนฝนเริ่มตก";
+      dom.inspConfBar.dataset.state = "warn";
     } else if (severity === "CONVECTIVE_WATCH" || severity === "DEVELOPING") {
       dom.inspStatusBadge.classList.add("status-watch");
-      dom.inspStatusBadge.textContent = "CONVECTIVE WATCH";
-      dom.inspConfBar.style.background = "linear-gradient(90deg, #7E9AA8, #D99B52)";
+      dom.inspStatusBadge.textContent = "เฝ้าระวังกลุ่มเมฆ";
+      dom.inspConfBar.dataset.state = "watch";
     } else {
       dom.inspStatusBadge.classList.add("status-clear");
-      dom.inspStatusBadge.textContent = "SAFE / CLEAR AIR";
-      dom.inspConfBar.style.background = "#7FA073";
+      dom.inspStatusBadge.textContent = "อากาศปลอดภัย";
+      dom.inspConfBar.dataset.state = "clear";
     }
 
     // Headline & Confidence
+    const conf = Math.max(0, Math.min(100, Number(data.confidence_score) || 0));
     dom.inspHeadline.textContent = data.headline || "ตรวจวัดสภาพอากาศสำเร็จ";
-    dom.inspConfBadge.textContent = `Confidence: ${data.confidence_score}%`;
-    dom.inspConfBar.style.width = `${data.confidence_score}%`;
+    dom.inspConfBadge.textContent = `ความมั่นใจ ${conf}%`;
+    dom.inspConfBar.style.width = `${conf}%`;
 
-    const distText = data.distance_km !== null ? ` | ระยะห่างจากแกนเมฆ: ${data.distance_km} กม.` : "";
-    dom.inspEtaSub.textContent = `เวลาท้องถิ่นไทย: ${data.eta_time_thai} (${data.eta_time_utc})${distText}`;
+    const distText = data.distance_km != null ? ` | ห่างจากแกนเมฆ ${data.distance_km} กม.` : "";
+    dom.inspEtaSub.textContent = `เวลาท้องถิ่น ${data.eta_time_thai} (${data.eta_time_utc})${distText}`;
 
     // Track Physics & Parallax Badge
     const track = data.track;
     if (track) {
       state.selectedTrackId = track.object_id;
+      dom.inspParallaxTag.hidden = false;
       dom.inspTrackId.textContent = `Track ID: ${track.track_id || track.object_id}`;
-      dom.inspShiftDesc.innerHTML = `ปรับแก้พิกัดตกกระทบพื้นดิน: <strong>${track.parallax_shift_km} km ${track.parallax_bearing}</strong> (True Ground Footprint)`;
+      dom.inspShiftDesc.textContent = "ปรับแก้พิกัดตกกระทบพื้นดิน: ";
+      const shiftStrong = document.createElement("strong");
+      shiftStrong.textContent = `${track.parallax_shift_km} กม. ${track.parallax_bearing}`;
+      dom.inspShiftDesc.append(shiftStrong, " (True Ground Footprint)");
 
-      // Bento 4 Metrics
       dom.inspTbMin.textContent = `${track.min_bt} K`;
       dom.inspTbC.textContent = `(${track.min_bt_c} °C)`;
       dom.inspCoolingRate.textContent = `${track.cooling_rate} K/min`;
+      dom.inspCoolingRate.dataset.tone = track.cooling_rate < 0 ? "warn" : "";
       dom.inspAreaGrowth.textContent = `${track.area_growth >= 0 ? "+" : ""}${track.area_growth} km²`;
       dom.inspAreaTotal.textContent = `${track.area_km2} km²`;
-      dom.inspVelocity.textContent = `${track.speed_kmh} km/h`;
-      dom.inspDirection.textContent = `➔ ${track.compass_dir}`;
+      dom.inspVelocity.textContent = `${track.speed_kmh} กม./ชม.`;
+      dom.inspDirection.textContent = track.compass_dir;
       dom.inspDirDeg.textContent = `${track.direction_deg}° (${track.compass_thai || track.compass_dir})`;
     } else {
       state.selectedTrackId = null;
-      dom.inspTrackId.textContent = "Track ID: N/A";
+      dom.inspParallaxTag.hidden = true;
+      dom.inspTrackId.textContent = "Track ID: —";
       dom.inspShiftDesc.textContent = "ไม่พบกลุ่มเมฆพาความร้อนในรัศมีเฝ้าระวัง 45 กม.";
-      dom.inspTbMin.textContent = "-- K";
-      dom.inspTbC.textContent = "(-- °C)";
-      dom.inspCoolingRate.textContent = "0.0 K/min";
-      dom.inspAreaGrowth.textContent = "0 km²";
-      dom.inspAreaTotal.textContent = "0 km²";
-      dom.inspVelocity.textContent = "0 km/h";
-      dom.inspDirection.textContent = "-";
-      dom.inspDirDeg.textContent = "-";
+      dom.inspTbMin.textContent = "—";
+      dom.inspTbC.textContent = "—";
+      dom.inspCoolingRate.textContent = "—";
+      dom.inspCoolingRate.dataset.tone = "";
+      dom.inspAreaGrowth.textContent = "—";
+      dom.inspAreaTotal.textContent = "—";
+      dom.inspVelocity.textContent = "—";
+      dom.inspDirection.textContent = "—";
+      dom.inspDirDeg.textContent = "—";
     }
+
+    dom.btnExportCsv.disabled = !state.selectedTrackId;
 
     // Render Micro-Timeseries Chart
     renderMicroTimeseries(data.track_history || []);
@@ -317,16 +411,16 @@
   // --------------------------------------------------------------------------
   function renderMicroTimeseries(history) {
     const svg = dom.microChartSvg;
-    svg.innerHTML = "";
+    const mono = "'JetBrains Mono', monospace";
 
     if (!history || history.length < 2) {
       svg.innerHTML = `
-        <text x="190" y="70" text-anchor="middle" fill="#64748B" font-size="11" font-family="var(--font-mono)">
-          ไม่มีข้อมูลย้อนหลังเพียงพอสำหรับพล็อตกราฟ (ตรวจพบเซลล์ใหม่)
+        <text x="190" y="80" text-anchor="middle" class="chart-label" font-size="12" font-family="${mono}">
+          ไม่มีข้อมูลย้อนหลังพอสำหรับพล็อตกราฟ
         </text>
       `;
-      dom.chartTimeStart.textContent = "--:--";
-      dom.chartTimeEnd.textContent = "--:--";
+      dom.chartTimeStart.textContent = "—";
+      dom.chartTimeEnd.textContent = "—";
       return;
     }
 
@@ -335,54 +429,40 @@
     dom.chartTimeEnd.textContent = history[n - 1].time_short;
 
     const width = 380;
-    const height = 130;
-    const padX = 25;
-    const padY = 15;
-    const plotW = width - padX * 2;
-    const plotH = height - padY * 2;
+    const height = 150;
+    const padL = 38;
+    const padR = 38;
+    const padT = 16;
+    const padB = 16;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
 
-    // Scales:
-    // Tb: 190 K to 280 K (y inverted, lower Tb is higher on the chart!)
-    const minTb = 195;
-    const maxTb = 275;
-    const getY_Tb = (tb) => padY + ((tb - minTb) / (maxTb - minTb)) * plotH;
+    // Tb: 195 K to 275 K, cold on top
+    const getY_Tb = (tb) => padT + ((tb - 195) / (275 - 195)) * plotH;
+    // Onset probability: 0% to 100%, high on top
+    const getY_Prob = (p) => padT + (1.0 - p / 100.0) * plotH;
+    const getX = (idx) => padL + (idx / (n - 1)) * plotW;
 
-    // Prob: 0% to 100% (y inverted, 100% is top!)
-    const getY_Prob = (p) => padY + (1.0 - p / 100.0) * plotH;
-
-    const getX = (idx) => padX + (idx / (n - 1)) * plotW;
-
-    // Background Grid lines
-    let gridHtml = `
-      <defs>
-        <linearGradient id="gradTb" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="#7E9AA8" />
-          <stop offset="100%" stop-color="#A5BDC9" />
-        </linearGradient>
-        <linearGradient id="gradProb" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="#D99B52" />
-          <stop offset="100%" stop-color="#D46A4C" />
-        </linearGradient>
-      </defs>
-      <line x1="${padX}" y1="${padY}" x2="${width - padX}" y2="${padY}" stroke="rgba(226, 218, 204, 0.06)" stroke-width="1" />
-      <line x1="${padX}" y1="${padY + plotH / 2}" x2="${width - padX}" y2="${padY + plotH / 2}" stroke="rgba(226, 218, 204, 0.06)" stroke-width="1" />
-      <line x1="${padX}" y1="${padY + plotH}" x2="${width - padX}" y2="${padY + plotH}" stroke="rgba(226, 218, 204, 0.06)" stroke-width="1" />
+    let html = `
+      <line x1="${padL}" y1="${padT}" x2="${width - padR}" y2="${padT}" class="chart-grid" stroke-width="1" />
+      <line x1="${padL}" y1="${padT + plotH / 2}" x2="${width - padR}" y2="${padT + plotH / 2}" class="chart-grid" stroke-width="1" />
+      <line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" class="chart-grid" stroke-width="1" />
+      <text x="${padL - 6}" y="${getY_Tb(200) + 4}" text-anchor="end" class="chart-label" font-size="12" font-family="${mono}">200K</text>
+      <text x="${padL - 6}" y="${getY_Tb(260) + 4}" text-anchor="end" class="chart-label" font-size="12" font-family="${mono}">260K</text>
     `;
 
-    // 50% Threshold horizontal dashed line
     const y50 = getY_Prob(50);
-    gridHtml += `
-      <line x1="${padX}" y1="${y50}" x2="${width - padX}" y2="${y50}" stroke="rgba(217, 155, 82, 0.45)" stroke-width="1" stroke-dasharray="4, 4" />
-      <text x="${width - padX}" y="${y50 - 3}" text-anchor="end" fill="#D99B52" font-size="8" font-family="var(--font-mono)">50% THRESHOLD</text>
+    html += `
+      <line x1="${padL}" y1="${y50}" x2="${width - padR}" y2="${y50}" class="chart-threshold-line" stroke-width="1" stroke-dasharray="4 4" />
+      <text x="${width - padR}" y="${y50 - 6}" text-anchor="end" class="chart-threshold-label" font-size="12" font-family="${mono}">โอกาส 50%</text>
     `;
 
-    // Build Path for Tb
     let dTb = "";
     let dProb = "";
     history.forEach((pt, idx) => {
-      const x = getX(idx);
-      const yTb = getY_Tb(pt.min_bt);
-      const yProb = getY_Prob(pt.onset_prob);
+      const x = getX(idx).toFixed(1);
+      const yTb = getY_Tb(pt.min_bt).toFixed(1);
+      const yProb = getY_Prob(pt.onset_prob).toFixed(1);
       if (idx === 0) {
         dTb += `M ${x} ${yTb}`;
         dProb += `M ${x} ${yProb}`;
@@ -392,24 +472,20 @@
       }
     });
 
-    let pathsHtml = `
-      <path d="${dTb}" fill="none" stroke="url(#gradTb)" stroke-width="2.5" stroke-linecap="round" />
-      <path d="${dProb}" fill="none" stroke="url(#gradProb)" stroke-width="2" stroke-linecap="round" />
+    html += `
+      <path d="${dTb}" fill="none" class="chart-tb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="${dProb}" fill="none" class="chart-prob" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
     `;
 
-    // Data points & hover circles
-    let dotsHtml = "";
     history.forEach((pt, idx) => {
-      const x = getX(idx);
-      const yTb = getY_Tb(pt.min_bt);
-      const yProb = getY_Prob(pt.onset_prob);
-      dotsHtml += `
-        <circle cx="${x}" cy="${yTb}" r="3.5" fill="#7E9AA8" stroke="#121312" stroke-width="1.5" />
-        <circle cx="${x}" cy="${yProb}" r="3" fill="#D46A4C" stroke="#121312" stroke-width="1.5" />
+      const x = getX(idx).toFixed(1);
+      html += `
+        <circle cx="${x}" cy="${getY_Tb(pt.min_bt).toFixed(1)}" r="3" class="chart-dot-tb" stroke-width="1.5" />
+        <circle cx="${x}" cy="${getY_Prob(pt.onset_prob).toFixed(1)}" r="3" class="chart-dot-prob" stroke-width="1.5" />
       `;
     });
 
-    svg.innerHTML = gridHtml + pathsHtml + dotsHtml;
+    svg.innerHTML = html;
   }
 
   // =====================================================================
@@ -491,8 +567,8 @@
         let fillOpacity = 0.55;
 
         if (props.warning) {
-          fillColor = "#D46A4C"; // Burnt Terracotta
-          strokeColor = "#E08365";
+          fillColor = "#DE7A5E"; // Burnt Terracotta
+          strokeColor = "#F0A48E";
           fillOpacity = 0.68;
         } else if (props.min_bt < 210) {
           fillColor = "#8D4E5B"; // Clay Wine / Deep Plum
@@ -516,7 +592,7 @@
             weight: props.warning ? 2 : 1.2,
             fillColor: fillColor,
             fillOpacity: fillOpacity,
-            className: props.warning ? "convective-footprint-pulse" : "convective-footprint",
+            className: props.warning ? "footprint-warn" : "footprint",
           },
         });
 
@@ -528,13 +604,11 @@
 
         geo.bindTooltip(
           `
-          <div style="font-family:var(--font-mono); font-size:11px;">
-            <strong style="color:var(--cyan-telemetry);">${props.track_id}</strong><br>
-            Tb Min: <strong>${props.min_bt} K (${props.min_bt_c} °C)</strong><br>
-            Cooling: <strong>${props.cooling_rate} K/min</strong><br>
-            Parallax Shift: <strong>${props.parallax_shift_km} km ${props.parallax_bearing}</strong><br>
-            Onset Prob: <strong>${Math.round(props.p30 * 100)}%</strong>
-          </div>
+          <div class="tooltip-title">${props.track_id}</div>
+          <div class="tooltip-row"><span>อุณหภูมิยอดเมฆต่ำสุด</span> <strong>${props.min_bt} K (${props.min_bt_c} °C)</strong></div>
+          <div class="tooltip-row"><span>อัตราเย็นลง</span> <strong>${props.cooling_rate} K/min</strong></div>
+          <div class="tooltip-row"><span>แก้ Parallax</span> <strong>${props.parallax_shift_km} กม. ${props.parallax_bearing}</strong></div>
+          <div class="tooltip-row"><span>โอกาสเกิดฝน</span> <strong>${Math.round(props.p30 * 100)}%</strong></div>
           `,
           { sticky: true, className: "hud-tooltip" }
         );
@@ -579,7 +653,7 @@
         });
 
         line.bindTooltip(
-          `<span style="font-family:var(--font-mono); font-size:10px; color:#8EAEBA;">${props.shift_km} km ${props.bearing}</span>`,
+          `${props.shift_km} กม. ${props.bearing}`,
           { sticky: true, className: "hud-tooltip" }
         );
         line.addTo(layerParallaxVectors);
@@ -603,6 +677,29 @@
   // --------------------------------------------------------------------------
   // Scan Loading & Telemetry Updates
   // --------------------------------------------------------------------------
+  function setDataStatus(kind, text) {
+    dom.dataStatus.dataset.state = kind;
+    dom.dataStatusText.textContent = text;
+  }
+
+  function showAppState(title, desc, canRetry) {
+    dom.appStateTitle.textContent = title;
+    dom.appStateDesc.textContent = desc;
+    dom.btnRetry.hidden = !canRetry;
+    dom.appState.hidden = false;
+  }
+
+  function hideAppState() {
+    dom.appState.hidden = true;
+  }
+
+  function setTimelineEnabled(enabled) {
+    dom.timelineScrubber.disabled = !enabled;
+    dom.btnTimelinePrev.disabled = !enabled;
+    dom.btnTimelinePlay.disabled = !enabled;
+    dom.btnTimelineNext.disabled = !enabled;
+  }
+
   async function loadScan(stampIndex) {
     if (!state.scans.length) return;
     state.currentScanIndex = Math.max(0, Math.min(stampIndex, state.scans.length - 1));
@@ -613,46 +710,50 @@
     dom.timelineScrubber.value = state.currentScanIndex;
     dom.sliderStampDisplay.textContent = scanItem.display_time;
     if (scanItem.is_forecast) {
-      dom.sliderStepDesc.textContent = `แบบจำลองคาดการณ์ล่วงหน้า (+${scanItem.offset_min} นาที Nowcast Model)`;
-      dom.sliderModeBadge.textContent = "NOWCAST FORECAST";
-      dom.sliderModeBadge.style.color = "#D46A4C";
-      dom.sliderModeBadge.style.borderColor = "rgba(212, 106, 76, 0.4)";
+      dom.sliderStepDesc.textContent = `แบบจำลองคาดการณ์ล่วงหน้า +${scanItem.offset_min} นาที`;
+      dom.sliderModeBadge.textContent = "พยากรณ์ล่วงหน้า";
+      dom.sliderModeBadge.dataset.mode = "forecast";
     } else {
       dom.sliderStepDesc.textContent = "สแกนจริงจากดาวเทียม Himawari-9 AHI Band 13";
-      dom.sliderModeBadge.textContent = "REALTIME SCAN";
-      dom.sliderModeBadge.style.color = "#C9A87C";
-      dom.sliderModeBadge.style.borderColor = "rgba(201, 168, 124, 0.4)";
+      dom.sliderModeBadge.textContent = "สแกนล่าสุด";
+      dom.sliderModeBadge.dataset.mode = "observed";
     }
 
     try {
       const res = await fetch(`/api/scans/${scanItem.stamp}`);
-      if (!res.ok) throw new Error("Failed to load scan");
+      if (!res.ok) throw new Error(`Failed to load scan (${res.status})`);
       const data = await res.json();
       state.scanData = data;
 
-      // Update Zone A Telemetry
+      // Update top telemetry
       const tel = data.telemetry || {};
+      const summary = data.summary || {};
       dom.telScanTime.textContent = `${data.utc_time} (${data.thai_time})`;
-      dom.telLatency.textContent = `${tel.pipeline_latency_s || "3.37"}s`;
-      dom.telActiveCells.textContent = data.summary.total_objects;
-      dom.telWarnings.textContent = data.summary.onset_warnings;
+      dom.telLatency.textContent = tel.pipeline_latency_s != null ? `${tel.pipeline_latency_s}s` : "—";
+      dom.telActiveCells.textContent = summary.total_objects != null ? summary.total_objects : "—";
+      dom.telWarnings.textContent = summary.onset_warnings != null ? summary.onset_warnings : "—";
+      hideAppState();
+      setDataStatus("live", "ข้อมูลสด");
 
-      // Render Map
       renderMapLayers(data);
 
-      // If Reticle target locked, refresh point analysis
-      if (state.selectedPoint) {
-        fetchPointNowcast(state.selectedPoint.lat, state.selectedPoint.lon);
+      // Keep an open point forecast in sync with the selected scan
+      if (state.selectedPoint && dom.inspectorDrawer.classList.contains("open")) {
+        fetchPointNowcast(state.selectedPoint.lat, state.selectedPoint.lon, { open: false });
       }
     } catch (err) {
       console.error("[ScanLoader] Error loading scan:", err);
+      stopPlayback();
+      setDataStatus("error", "โหลดรอบสแกนไม่สำเร็จ");
+      showAppState("โหลดข้อมูลรอบนี้ไม่สำเร็จ", "ตรวจสอบว่าเซิร์ฟเวอร์และไฟล์ผลลัพธ์ยังอยู่ แล้วลองอีกครั้ง", true);
     }
   }
 
   // --------------------------------------------------------------------------
-  // Timeline Animation & Player Controls (Zone D)
+  // Timeline Animation & Player Controls
   // --------------------------------------------------------------------------
   function togglePlay() {
+    if (!state.scans.length) return;
     if (state.isPlaying) {
       stopPlayback();
     } else {
@@ -661,10 +762,10 @@
   }
 
   function startPlayback() {
+    if (!state.scans.length) return;
     state.isPlaying = true;
-    dom.btnTimelinePlay.textContent = "❚❚";
-    dom.btnTimelinePlay.style.background = "#FF2A5F";
-    dom.btnTimelinePlay.style.color = "#FFFFFF";
+    dom.btnTimelinePlay.setAttribute("aria-pressed", "true");
+    dom.btnTimelinePlay.setAttribute("aria-label", "หยุดเล่นไทม์ไลน์");
 
     state.playIntervalId = setInterval(() => {
       let nextIdx = state.currentScanIndex + 1;
@@ -677,9 +778,8 @@
 
   function stopPlayback() {
     state.isPlaying = false;
-    dom.btnTimelinePlay.textContent = "▶";
-    dom.btnTimelinePlay.style.background = "";
-    dom.btnTimelinePlay.style.color = "";
+    dom.btnTimelinePlay.setAttribute("aria-pressed", "false");
+    dom.btnTimelinePlay.setAttribute("aria-label", "เล่นไทม์ไลน์");
     if (state.playIntervalId) {
       clearInterval(state.playIntervalId);
       state.playIntervalId = null;
@@ -687,118 +787,177 @@
   }
 
   // --------------------------------------------------------------------------
-  // SpaceX Mission Control Modal (Scenario 3)
+  // Pipeline Telemetry Modal
   // --------------------------------------------------------------------------
+  let lastModalTrigger = null;
+
   async function openMissionControlModal() {
+    if (!state.scans.length) return;
+    const active = document.activeElement;
+    lastModalTrigger = active && active !== document.body ? active : null;
     dom.missionControlModal.classList.remove("hidden");
+    dom.missionControlModal.setAttribute("aria-hidden", "false");
+    dom.btnCloseModal.focus();
+
+    dom.modalTotalLatency.textContent = "กำลังโหลด…";
+    dom.modalActiveTracks.textContent = "—";
+    dom.modalOnsetWarnings.textContent = "—";
+    dom.modalBoundaryStatus.textContent = "—";
+    dom.modalBoundaryStatus.removeAttribute("data-tone");
+    dom.stagesBarsContainer.innerHTML = "";
+    dom.boundaryLogTerminal.innerHTML = "";
+
     try {
       const stampParam = state.currentStamp ? `?stamp=${state.currentStamp}` : "";
       const res = await fetch(`/api/telemetry${stampParam}`);
-      if (!res.ok) throw new Error("Telemetry fetch failed");
+      if (!res.ok) throw new Error(`Telemetry fetch failed (${res.status})`);
       const tel = await res.json();
 
-      dom.modalTotalLatency.textContent = `${tel.pipeline_latency_s}s (${tel.pipeline_latency_ms} ms)`;
-      dom.modalActiveTracks.textContent = `${tel.active_cells} Cells`;
-      dom.modalOnsetWarnings.textContent = `${tel.onset_warnings} Warnings`;
-      dom.modalBoundaryStatus.textContent = tel.boundary_flag ? `Warning (${tel.boundary_count} Cells Near Boundary)` : "Normal (Inside Domain)";
-      dom.modalBoundaryStatus.className = tel.boundary_flag ? "sum-val font-mono text-amber" : "sum-val font-mono text-emerald";
+      dom.modalTotalLatency.textContent =
+        tel.pipeline_latency_s != null ? `${tel.pipeline_latency_s} s (${tel.pipeline_latency_ms ?? "—"} ms)` : "—";
+      dom.modalActiveTracks.textContent = tel.active_cells != null ? `${tel.active_cells} เซลล์` : "—";
+      dom.modalOnsetWarnings.textContent = tel.onset_warnings != null ? `${tel.onset_warnings} จุด` : "—";
+      const nearBoundary = Boolean(tel.boundary_flag);
+      dom.modalBoundaryStatus.textContent = nearBoundary ? `มีเซลล์ใกล้ขอบเขต ${tel.boundary_count}` : "ปกติ (อยู่ในขอบเขต)";
+      dom.modalBoundaryStatus.dataset.tone = nearBoundary ? "warn" : "ok";
 
-      // Render Stage 1-6 breakdown bars
       dom.stagesBarsContainer.innerHTML = "";
       (tel.stages || []).forEach((stg) => {
         const row = document.createElement("div");
         row.className = "stage-row";
-        row.innerHTML = `
-          <div class="stage-meta">
-            <span class="stage-name"><strong>${stg.stage}:</strong> ${stg.name}</span>
-            <span class="stage-time">${stg.ms} ms (${stg.pct}%)</span>
-          </div>
-          <div class="stage-bar-bg">
-            <div class="stage-bar-fill" style="width: ${Math.min(100, stg.pct * 1.5)}%;"></div>
-          </div>
-        `;
+
+        const meta = document.createElement("div");
+        meta.className = "stage-meta";
+        const name = document.createElement("span");
+        name.className = "stage-name";
+        name.textContent = `${stg.stage}: ${stg.name}`;
+        const time = document.createElement("span");
+        time.className = "stage-time";
+        time.textContent = `${stg.ms} ms (${stg.pct}%)`;
+        meta.append(name, time);
+
+        const barBg = document.createElement("div");
+        barBg.className = "stage-bar-bg";
+        const barFill = document.createElement("div");
+        barFill.className = "stage-bar-fill";
+        barFill.style.width = `${Math.max(2, Math.min(100, stg.pct))}%`;
+        barBg.appendChild(barFill);
+
+        row.append(meta, barBg);
         dom.stagesBarsContainer.appendChild(row);
       });
 
-      // Render Boundary Warning Log Terminal
       dom.boundaryLogTerminal.innerHTML = "";
       if (tel.boundary_logs && tel.boundary_logs.length) {
         tel.boundary_logs.forEach((log) => {
           const l = document.createElement("div");
-          l.className = "log-line text-amber";
-          l.textContent = `[BUFFER WARN] ${log}`;
+          l.className = "log-line";
+          l.dataset.tone = "warn";
+          l.textContent = `[ขอบเขต] ${log}`;
           dom.boundaryLogTerminal.appendChild(l);
         });
       } else {
-        dom.boundaryLogTerminal.innerHTML = `
-          <div class="log-line text-emerald">[PIPELINE] All active convective cells remain within optimal processing boundary buffer.</div>
-        `;
+        const l = document.createElement("div");
+        l.className = "log-line";
+        l.dataset.tone = "ok";
+        l.textContent = "ทุกเซลล์ที่ติดตามอยู่ในขอบเขตประมวลผลปกติ";
+        dom.boundaryLogTerminal.appendChild(l);
       }
     } catch (err) {
       console.error("[Modal] Error:", err);
+      dom.modalTotalLatency.textContent = "โหลดข้อมูลไม่สำเร็จ";
     }
   }
 
   function closeMissionControlModal() {
     dom.missionControlModal.classList.add("hidden");
+    dom.missionControlModal.setAttribute("aria-hidden", "true");
+    if (lastModalTrigger && lastModalTrigger.isConnected) lastModalTrigger.focus();
+    lastModalTrigger = null;
   }
 
   // --------------------------------------------------------------------------
   // Event Listeners & Binding
   // --------------------------------------------------------------------------
+  function setSearchMessage(text) {
+    dom.searchMsg.textContent = text || "";
+    dom.searchMsg.hidden = !text;
+  }
+
+  function parseCoords(raw) {
+    const parts = raw.split(/[\s,]+/).filter(Boolean).map(Number);
+    if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
+    const [lat, lon] = parts;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon };
+  }
+
   function setupEventListeners() {
-    // Zone A Telemetry Bar Click -> Mission Control Modal
-    dom.telemetryBar.addEventListener("click", openMissionControlModal);
+    dom.btnOpenTelemetry.addEventListener("click", openMissionControlModal);
     dom.btnCloseModal.addEventListener("click", closeMissionControlModal);
     dom.missionControlModal.addEventListener("click", (e) => {
       if (e.target === dom.missionControlModal) closeMissionControlModal();
     });
 
-    // View Mode Toggle
-    dom.btnToggleViewMode.addEventListener("click", (e) => {
-      e.stopPropagation();
-      state.viewMode = state.viewMode === "operational" ? "physics" : "operational";
-      dom.lblViewMode.textContent = state.viewMode === "operational" ? "Operational View" : "Physics / Research View";
-      dom.btnToggleViewMode.style.borderColor = state.viewMode === "physics" ? "var(--cyan-telemetry)" : "";
-      if (state.selectedPoint) fetchPointNowcast(state.selectedPoint.lat, state.selectedPoint.lon);
-    });
-
-    // Search input
-    dom.btnSearchCoords.addEventListener("click", () => {
-      const val = dom.coordSearchInput.value.trim();
-      const parts = val.split(",").map((s) => parseFloat(s.trim()));
-      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-        map.setView([parts[0], parts[1]], 9);
-        lockTargetReticle(parts[0], parts[1]);
-      } else {
-        alert("กรุณาป้อนพิกัด ละติจูด, ลองจิจูด เช่น 13.7563, 100.5018");
+    document.addEventListener("keydown", (e) => {
+      const modalOpen = !dom.missionControlModal.classList.contains("hidden");
+      if (e.key === "Escape") {
+        if (modalOpen) {
+          closeMissionControlModal();
+        } else if (dom.inspectorDrawer.classList.contains("open")) {
+          closeInspector();
+        }
+        return;
+      }
+      // The modal only contains the close button, so keep Tab focus there.
+      if (e.key === "Tab" && modalOpen) {
+        e.preventDefault();
+        dom.btnCloseModal.focus();
       }
     });
 
-    dom.coordSearchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") dom.btnSearchCoords.click();
+    dom.btnZoomIn.addEventListener("click", () => map.zoomIn());
+    dom.btnZoomOut.addEventListener("click", () => map.zoomOut());
+
+    dom.btnThemeToggle.addEventListener("click", () => {
+      const next = initialTheme() === "light" ? "dark" : "light";
+      try {
+        localStorage.setItem("convrain-theme", next);
+      } catch (e) {}
+      applyTheme(next);
     });
 
-    // GPS Button
+    dom.searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const point = parseCoords(dom.coordSearchInput.value);
+      if (!point) {
+        setSearchMessage("ป้อนพิกัดเป็น ละติจูด, ลองจิจูด เช่น 13.7563, 100.5018");
+        return;
+      }
+      setSearchMessage("");
+      map.setView([point.lat, point.lon], 9);
+      lockTargetReticle(point.lat, point.lon);
+    });
+
+    dom.coordSearchInput.addEventListener("input", () => setSearchMessage(""));
+
     dom.btnMyGps.addEventListener("click", () => {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const lat = parseFloat(pos.coords.latitude.toFixed(4));
-            const lon = parseFloat(pos.coords.longitude.toFixed(4));
-            map.setView([lat, lon], 10);
-            lockTargetReticle(lat, lon);
-          },
-          (err) => {
-            alert("ไม่สามารถดึงตำแหน่ง GPS ได้: " + err.message);
-          }
-        );
-      } else {
-        alert("เบราว์เซอร์ไม่รองรับ GPS Geolocation");
+      if (!navigator.geolocation) {
+        setSearchMessage("เบราว์เซอร์นี้ไม่รองรับการระบุตำแหน่ง");
+        return;
       }
+      setSearchMessage("");
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = parseFloat(pos.coords.latitude.toFixed(4));
+          const lon = parseFloat(pos.coords.longitude.toFixed(4));
+          map.setView([lat, lon], 10);
+          lockTargetReticle(lat, lon);
+        },
+        () => setSearchMessage("ดึงตำแหน่งไม่สำเร็จ กรุณาอนุญาตให้เข้าถึงตำแหน่งแล้วลองอีกครั้ง")
+      );
     });
 
-    // Preset Location Chips
     dom.presetChips.forEach((chip) => {
       chip.addEventListener("click", () => {
         const lat = parseFloat(chip.dataset.lat);
@@ -808,60 +967,31 @@
       });
     });
 
-    // Zone E Layer Toggles
-    dom.btnLayerFootprints.addEventListener("click", () => {
-      state.layers.footprints = !state.layers.footprints;
-      dom.btnLayerFootprints.classList.toggle("active", state.layers.footprints);
-      renderMapLayers(state.scanData);
+    const layerBindings = [
+      [dom.btnLayerFootprints, "footprints"],
+      [dom.btnLayerParallax, "parallax"],
+      [dom.btnLayerMotion, "motion"],
+      [dom.btnFilterWarning, "warningOnly"],
+      [dom.btnCompareParallax, "compareParallax"],
+    ];
+    layerBindings.forEach(([btn, key]) => {
+      btn.addEventListener("click", () => {
+        const next = !state.layers[key];
+        state.layers[key] = next;
+        if (key === "compareParallax") state.layers.rawSatellite = next;
+        btn.setAttribute("aria-pressed", String(next));
+        renderMapLayers(state.scanData);
+      });
     });
 
-    dom.btnLayerParallax.addEventListener("click", () => {
-      state.layers.parallax = !state.layers.parallax;
-      dom.btnLayerParallax.classList.toggle("active", state.layers.parallax);
-      renderMapLayers(state.scanData);
-    });
+    dom.btnCloseInspector.addEventListener("click", closeInspector);
 
-    dom.btnLayerMotion.addEventListener("click", () => {
-      state.layers.motion = !state.layers.motion;
-      dom.btnLayerMotion.classList.toggle("active", state.layers.motion);
-      renderMapLayers(state.scanData);
-    });
-
-    dom.btnFilterWarning.addEventListener("click", () => {
-      state.layers.warningOnly = !state.layers.warningOnly;
-      dom.btnFilterWarning.classList.toggle("active", state.layers.warningOnly);
-      renderMapLayers(state.scanData);
-    });
-
-    dom.btnCompareParallax.addEventListener("click", () => {
-      state.layers.compareParallax = !state.layers.compareParallax;
-      state.layers.rawSatellite = state.layers.compareParallax;
-      dom.btnCompareParallax.classList.toggle("active", state.layers.compareParallax);
-      renderMapLayers(state.scanData);
-    });
-
-    // Zone C Inspector Drawer Close
-    dom.btnCloseInspector.addEventListener("click", () => {
-      dom.inspectorDrawer.classList.remove("open");
-    });
-
-    // Export CSV
     dom.btnExportCsv.addEventListener("click", () => {
       if (state.selectedTrackId) {
         window.open(`/api/objects/${state.selectedTrackId}/export`, "_blank");
-      } else {
-        alert("กรุณาเลือกเป้าหมายหรือก้อนเมฆก่อนดาวน์โหลด CSV");
       }
     });
 
-    // Track Life-Log
-    dom.btnTrackLog.addEventListener("click", () => {
-      if (state.selectedTrackId) {
-        alert(`Track ID: ${state.selectedTrackId}\nสถานะ: ติดตามต่อเนื่องในฐานข้อมูล (Stateful Tracking Engine)\nสามารถตรวจสอบประวัติทั้งหมดได้ใน Timeseries`);
-      }
-    });
-
-    // Zone D Timeline Scrubber
     dom.timelineScrubber.addEventListener("input", (e) => {
       stopPlayback();
       loadScan(parseInt(e.target.value, 10));
@@ -879,11 +1009,14 @@
       loadScan(state.currentScanIndex + 1);
     });
 
-    // Speed controls
     dom.speedButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
-        dom.speedButtons.forEach((b) => b.classList.remove("active"));
+        dom.speedButtons.forEach((b) => {
+          b.classList.remove("active");
+          b.setAttribute("aria-pressed", "false");
+        });
         btn.classList.add("active");
+        btn.setAttribute("aria-pressed", "true");
         const spd = parseInt(btn.dataset.speed, 10);
         state.playSpeedMs = spd === 5 ? 400 : spd === 2 ? 900 : 1800;
         if (state.isPlaying) {
@@ -892,67 +1025,170 @@
         }
       });
     });
+
+    dom.btnRetry.addEventListener("click", () => loadScans());
   }
 
   // --------------------------------------------------------------------------
-  // Application Bootstrap
+  // Application Bootstrap & Scan State
   // --------------------------------------------------------------------------
-  async function init() {
-    initMap();
-    setupEventListeners();
+  const timestampsKey = (scans) => scans.map((s) => s.stamp).join("|");
+  let loadingScans = false;
+
+  function latestObservedIndex(scans) {
+    const firstForecast = scans.findIndex((s) => s.is_forecast);
+    return firstForecast === -1 ? scans.length - 1 : Math.max(0, firstForecast - 1);
+  }
+
+  function clearLiveView() {
+    stopPlayback();
+    setTimelineEnabled(false);
+    state.currentScanIndex = 0;
+    state.scanData = null;
+    state.currentStamp = null;
+    state.selectedTrackId = null;
+    state.selectedPoint = null;
+    state.initialLockDone = false;
+    renderMapLayers(null);
+    layerReticle.clearLayers();
+    closeInspector();
+    dom.btnExportCsv.disabled = true;
+    dom.btnOpenTelemetry.disabled = true;
+    dom.telScanTime.textContent = "—";
+    dom.telLatency.textContent = "—";
+    dom.telActiveCells.textContent = "—";
+    dom.telWarnings.textContent = "—";
+    dom.lblNowMarker.textContent = "NOW —";
+    dom.sliderStampDisplay.textContent = "—";
+    dom.sliderStepDesc.textContent = "—";
+    dom.sliderModeBadge.textContent = "—";
+    dom.sliderModeBadge.removeAttribute("data-mode");
+  }
+
+  function applyScans(scans) {
+    state.scans = scans;
+    state.lastStampsKey = timestampsKey(scans);
+    dom.timelineScrubber.max = Math.max(0, scans.length - 1);
+    dom.lblNowMarker.textContent = `NOW [${scans[latestObservedIndex(scans)].utc_time}]`;
+    setTimelineEnabled(true);
+    dom.btnOpenTelemetry.disabled = false;
+    hideAppState();
+    setDataStatus("live", "ข้อมูลสด");
+  }
+
+  function showEmptyState() {
+    clearLiveView();
+    setDataStatus("empty", "ไม่มีข้อมูล");
+    showAppState(
+      "ยังไม่มีข้อมูลสแกน",
+      "ยังไม่พบไฟล์ผลลัพธ์ในโฟลเดอร์ที่เซิร์ฟเวอร์อ่านอยู่ (ค่าเริ่มต้น CONVRAIN_OUTPUT) รันไปป์ไลน์หรือระบุ --data-dir แล้วลองอีกครั้ง",
+      true
+    );
+  }
+
+  function startPolling() {
+    if (state.pollId) return;
+    state.pollId = setInterval(async () => {
+      try {
+        const res = await fetch("/api/scans");
+        if (!res.ok) return;
+        const data = await res.json();
+        const scans = Array.isArray(data.scans) ? data.scans : [];
+        const key = timestampsKey(scans);
+        if (key === state.lastStampsKey) return;
+
+        if (!scans.length) {
+          state.scans = [];
+          state.lastStampsKey = key;
+          showEmptyState();
+          return;
+        }
+
+        const wasAtLatest = state.currentScanIndex >= state.scans.length - 1;
+        applyScans(scans);
+        if (wasAtLatest) {
+          await loadScan(latestObservedIndex(scans));
+        }
+        if (!state.initialLockDone) {
+          state.initialLockDone = true;
+          lockTargetReticle(13.7563, 100.5018, { focusInspector: false });
+        }
+      } catch (e) {
+        // keep the last good view; the next poll retries
+      }
+    }, 30000);
+  }
+
+  async function loadScans() {
+    if (loadingScans) return;
+    loadingScans = true;
+
+    const isFirstLoad = !state.scans.length && !state.lastStampsKey;
+    if (isFirstLoad) {
+      setDataStatus("loading", "กำลังโหลด");
+      showAppState("กำลังโหลดข้อมูลสแกน", "ระบบกำลังอ่านรายการรอบสแกนจากเซิร์ฟเวอร์", false);
+    }
 
     try {
       const res = await fetch("/api/scans");
-      if (!res.ok) throw new Error("Could not fetch scans");
+      if (!res.ok) throw new Error(`Scan list failed (${res.status})`);
       const data = await res.json();
-      state.scans = data.scans || [];
+      const scans = Array.isArray(data.scans) ? data.scans : [];
+      const key = timestampsKey(scans);
 
-      if (state.scans.length) {
-        dom.timelineScrubber.max = state.scans.length - 1;
-
-        // Find latest observed scan (before forecast steps)
-        let defaultIdx = state.scans.findIndex((s) => s.is_forecast);
-        if (defaultIdx === -1) defaultIdx = state.scans.length - 1;
-        else defaultIdx = Math.max(0, defaultIdx - 1);
-
-        dom.lblNowMarker.textContent = `NOW [${state.scans[defaultIdx].utc_time}]`;
-        await loadScan(defaultIdx);
-
-        // Initial default lock on Bangkok
-        lockTargetReticle(13.7563, 100.5018);
-
-        // Setup real-time background sync polling every 30s
-        setInterval(async () => {
-          try {
-            const res = await fetch("/api/scans");
-            if (!res.ok) return;
-            const data = await res.json();
-            const newScans = data.scans || [];
-            if (newScans.length > state.scans.length) {
-              console.log(`[Realtime Sync] New scan detected! Total: ${newScans.length}`);
-              const wasAtLatest = state.currentScanIndex >= state.scans.length - 1;
-              state.scans = newScans;
-              dom.timelineScrubber.max = state.scans.length - 1;
-              let defaultIdx = state.scans.findIndex((s) => s.is_forecast);
-              if (defaultIdx === -1) defaultIdx = state.scans.length - 1;
-              else defaultIdx = Math.max(0, defaultIdx - 1);
-              dom.lblNowMarker.textContent = `NOW [${state.scans[defaultIdx].utc_time}]`;
-              if (wasAtLatest) {
-                await loadScan(defaultIdx);
-              }
-            }
-          } catch (e) {
-            // quiet
-          }
-        }, 30000);
-
-        setTimeout(() => {
-          if (map) map.invalidateSize();
-        }, 300);
+      if (!scans.length) {
+        state.scans = [];
+        state.lastStampsKey = key;
+        showEmptyState();
+        startPolling();
+        return;
       }
+
+      if (key === state.lastStampsKey) {
+        if (!state.scanData) {
+          await loadScan(state.currentScanIndex);
+        } else {
+          hideAppState();
+          setDataStatus("live", "ข้อมูลสด");
+        }
+        startPolling();
+        return;
+      }
+
+      const hadScans = state.scans.length > 0;
+      const wasAtLatest = state.currentScanIndex >= state.scans.length - 1;
+      applyScans(scans);
+
+      if (!hadScans) {
+        await loadScan(latestObservedIndex(scans));
+        if (!state.initialLockDone) {
+          state.initialLockDone = true;
+          lockTargetReticle(13.7563, 100.5018, { focusInspector: false });
+        }
+      } else if (wasAtLatest) {
+        await loadScan(latestObservedIndex(scans));
+      }
+
+      startPolling();
     } catch (err) {
       console.error("[Init] Error:", err);
+      setDataStatus("error", "เชื่อมต่อไม่ได้");
+      showAppState(
+        "โหลดข้อมูลไม่สำเร็จ",
+        "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบว่าเว็บเซิร์ฟเวอร์ยังทำงานอยู่แล้วลองอีกครั้ง",
+        true
+      );
+    } finally {
+      loadingScans = false;
     }
+  }
+
+  async function init() {
+    applyTheme(initialTheme());
+    initMap();
+    setupEventListeners();
+    setTimelineEnabled(false);
+    await loadScans();
   }
 
   // Run on DOM ready
