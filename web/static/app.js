@@ -174,7 +174,8 @@
 
     // Create high-z-index pane for crisp labels and city names
     map.createPane("labelsPane");
-    map.getPane("labelsPane").style.zIndex = "650";
+    // Above weather overlays, below markers and tooltips.
+    map.getPane("labelsPane").style.zIndex = "450";
     map.getPane("labelsPane").style.pointerEvents = "none";
 
     setBaseMap(initialTheme());
@@ -202,7 +203,7 @@
   // --------------------------------------------------------------------------
   // SpaceX Target Reticle & Concentric Risk Rings
   // --------------------------------------------------------------------------
-  function lockTargetReticle(lat, lon, { focusInspector = true } = {}) {
+  function lockTargetReticle(lat, lon, { focusInspector = true, openPanel = true } = {}) {
     state.selectedPoint = { lat, lon };
     dom.coordSearchInput.value = `${lat}, ${lon}`;
     dom.inspCoordVal.textContent = `LAT: ${lat} | LON: ${lon}`;
@@ -266,13 +267,17 @@
     });
 
     // 3. Trigger Point Nowcast API Call
-    fetchPointNowcast(lat, lon, { open: true, focus: focusInspector });
+    fetchPointNowcast(lat, lon, { open: openPanel, focus: focusInspector });
   }
 
   // --------------------------------------------------------------------------
   // Data Fetching: Point Nowcast & Inspector Drawer
   // --------------------------------------------------------------------------
   let inspectorReturnFocus = null;
+
+  function isCompactLayout() {
+    return window.matchMedia("(max-width: 960px)").matches;
+  }
 
   function openInspector(moveFocus = false) {
     dom.inspectorDrawer.classList.add("open");
@@ -728,7 +733,7 @@
       // Update top telemetry
       const tel = data.telemetry || {};
       const summary = data.summary || {};
-      dom.telScanTime.textContent = `${data.utc_time} (${data.thai_time})`;
+      dom.telScanTime.textContent = `${data.thai_time} (${data.utc_time})`;
       dom.telLatency.textContent = tel.pipeline_latency_s != null ? `${tel.pipeline_latency_s}s` : "—";
       dom.telActiveCells.textContent = summary.total_objects != null ? summary.total_objects : "—";
       dom.telWarnings.textContent = summary.onset_warnings != null ? summary.onset_warnings : "—";
@@ -1069,7 +1074,7 @@
     state.scans = scans;
     state.lastStampsKey = timestampsKey(scans);
     dom.timelineScrubber.max = Math.max(0, scans.length - 1);
-    dom.lblNowMarker.textContent = `NOW [${scans[latestObservedIndex(scans)].utc_time}]`;
+    dom.lblNowMarker.textContent = `NOW ${scans[latestObservedIndex(scans)].thai_time}`;
     setTimelineEnabled(true);
     dom.btnOpenTelemetry.disabled = false;
     hideAppState();
@@ -1111,7 +1116,7 @@
         }
         if (!state.initialLockDone) {
           state.initialLockDone = true;
-          lockTargetReticle(13.7563, 100.5018, { focusInspector: false });
+          lockTargetReticle(13.7563, 100.5018, { focusInspector: false, openPanel: !isCompactLayout() });
         }
       } catch (e) {
         // keep the last good view; the next poll retries
@@ -1163,7 +1168,7 @@
         await loadScan(latestObservedIndex(scans));
         if (!state.initialLockDone) {
           state.initialLockDone = true;
-          lockTargetReticle(13.7563, 100.5018, { focusInspector: false });
+          lockTargetReticle(13.7563, 100.5018, { focusInspector: false, openPanel: !isCompactLayout() });
         }
       } else if (wasAtLatest) {
         await loadScan(latestObservedIndex(scans));
