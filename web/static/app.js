@@ -20,12 +20,18 @@
     playSpeedMs: 1800,
     layers: {
       footprints: true,
-      parallax: true,
+      satellite: true,
       motion: true,
-      rawSatellite: false,
+      impacts: true,
+      graticule: true,
+      parallax: true,
+      smooth: true,
       warningOnly: false,
-      compareParallax: false,
     },
+    satelliteOpacity: 0.35,
+    datasets: [],
+    currentDataset: null,
+    selectedHistory: [],
     pollId: null,
     initialLockDone: false,
     lastStampsKey: "",
@@ -62,11 +68,22 @@
     // Layer panel
     btnZoomIn: document.getElementById("btn-zoom-in"),
     btnZoomOut: document.getElementById("btn-zoom-out"),
+    btnDatasetSwitch: document.getElementById("btn-dataset-switch"),
+    datasetName: document.getElementById("dataset-name"),
     btnLayerFootprints: document.getElementById("btn-layer-footprints"),
+    btnLayerSatellite: document.getElementById("btn-layer-satellite"),
     btnLayerParallax: document.getElementById("btn-layer-parallax"),
     btnLayerMotion: document.getElementById("btn-layer-motion"),
+    btnLayerImpacts: document.getElementById("btn-layer-impacts"),
+    btnLayerGraticule: document.getElementById("btn-layer-graticule"),
+    btnToggleSmooth: document.getElementById("btn-toggle-smooth"),
     btnFilterWarning: document.getElementById("btn-filter-warning"),
-    btnCompareParallax: document.getElementById("btn-compare-parallax"),
+    opacityRow: document.getElementById("opacity-row"),
+    sliderCloudOpacity: document.getElementById("slider-cloud-opacity"),
+    lblCloudOpacity: document.getElementById("lbl-cloud-opacity"),
+    legendCard: document.querySelector(".legend-card"),
+    btnToggleLegend: document.getElementById("btn-toggle-legend"),
+    legendBody: document.getElementById("legend-body"),
 
     // Inspector drawer
     inspectorDrawer: document.getElementById("inspector-drawer"),
@@ -78,13 +95,14 @@
     inspHeadline: document.getElementById("insp-headline"),
     inspConfBar: document.getElementById("insp-conf-bar"),
     inspEtaSub: document.getElementById("insp-eta-sub"),
+    inspSummary: document.getElementById("insp-summary"),
     inspTrackId: document.getElementById("insp-track-id"),
     inspParallaxTag: document.getElementById("insp-parallax-tag"),
     inspShiftDesc: document.getElementById("insp-shift-desc"),
     inspTbMin: document.getElementById("insp-tb-min"),
     inspTbC: document.getElementById("insp-tb-c"),
     inspCoolingRate: document.getElementById("insp-cooling-rate"),
-    inspAreaGrowth: document.getElementById("insp-area-growth"),
+    inspRainRate: document.getElementById("insp-rain-rate"),
     inspAreaTotal: document.getElementById("insp-area-total"),
     inspVelocity: document.getElementById("insp-velocity"),
     inspDirection: document.getElementById("insp-direction"),
@@ -103,6 +121,8 @@
     sliderStepDesc: document.getElementById("slider-step-desc"),
     sliderModeBadge: document.getElementById("slider-mode-badge"),
     lblNowMarker: document.getElementById("lbl-now-marker"),
+    lblZoneStart: document.getElementById("lbl-zone-start"),
+    lblZoneEnd: document.getElementById("lbl-zone-end"),
     speedButtons: document.querySelectorAll(".speed-btn"),
 
     // Pipeline modal
@@ -114,6 +134,8 @@
     modalBoundaryStatus: document.getElementById("modal-boundary-status"),
     stagesBarsContainer: document.getElementById("stages-bars-container"),
     boundaryLogTerminal: document.getElementById("boundary-log-terminal"),
+    stageSection: document.getElementById("stage-section"),
+    logSection: document.getElementById("log-section"),
   };
 
   // --------------------------------------------------------------------------
@@ -124,7 +146,10 @@
   let layerRawFootprints = L.layerGroup();
   let layerParallaxVectors = L.layerGroup();
   let layerMotionVectors = L.layerGroup();
+  let layerImpactZones = L.layerGroup();
+  let layerGraticule = L.layerGroup();
   let layerReticle = L.layerGroup();
+  let satelliteOverlay = null;
 
   const baseMapTiles = {
     dark: {
@@ -159,7 +184,36 @@
     dom.btnThemeToggle.setAttribute("aria-label", light ? "สลับเป็นธีมมืด" : "สลับเป็นธีมสว่าง");
     document.querySelector('meta[name="theme-color"]').content = light ? "#F2EEE7" : "#101110";
     setBaseMap(light ? "light" : "dark");
+    renderGraticule();
+    if (state.scanData) renderSatelliteClouds(state.scanData);
   }
+
+  // --------------------------------------------------------------------------
+  // Time helpers (API gives ISO UTC only)
+  // --------------------------------------------------------------------------
+  const THAI_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+  function parseStamp(stamp) {
+    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})Z$/.exec(stamp || "");
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])) : null;
+  }
+
+  function scanDate(item) {
+    if (item && item.scan_time) {
+      const d = new Date(item.scan_time);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    return parseStamp(item && item.stamp);
+  }
+
+  function clockText(d, offsetMs) {
+    const t = new Date(d.getTime() + offsetMs);
+    return `${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")}`;
+  }
+
+  function thaiClock(d) { return d ? `${clockText(d, THAI_OFFSET_MS)} น.` : "—"; }
+  function utcClock(d) { return d ? `${clockText(d, 0)} UTC` : "—"; }
+  function displayClock(d) { return d ? `${thaiClock(d)} (${utcClock(d)})` : "—"; }
 
   function initMap() {
     map = L.map("map", {
@@ -178,13 +232,24 @@
     map.getPane("labelsPane").style.zIndex = "450";
     map.getPane("labelsPane").style.pointerEvents = "none";
 
+    // Satellite cloud shadows sit under weather vectors; graticule under both.
+    map.createPane("satellitePane");
+    map.getPane("satellitePane").style.zIndex = "350";
+    map.getPane("satellitePane").style.pointerEvents = "none";
+
+    map.createPane("graticulePane");
+    map.getPane("graticulePane").style.zIndex = "380";
+    map.getPane("graticulePane").style.pointerEvents = "none";
+
     setBaseMap(initialTheme());
 
     // Add layer groups to map
     layerRawFootprints.addTo(map);
     layerParallaxVectors.addTo(map);
+    layerGraticule.addTo(map);
     layerFootprints.addTo(map);
     layerMotionVectors.addTo(map);
+    layerImpactZones.addTo(map);
     layerReticle.addTo(map);
 
     // Ensure map tiles calculate correct container dimensions
@@ -198,6 +263,10 @@
       const lon = parseFloat(e.latlng.lng.toFixed(4));
       lockTargetReticle(lat, lon);
     });
+
+    map.on("moveend", renderGraticule);
+    map.on("zoomend", () => { if (state.scanData) renderMapLayers(state.scanData); });
+    renderGraticule();
   }
 
   // --------------------------------------------------------------------------
@@ -306,13 +375,15 @@
 
   function clearInspectorData() {
     state.selectedTrackId = null;
+    state.selectedHistory = [];
     dom.inspParallaxTag.hidden = true;
     dom.btnExportCsv.disabled = true;
     [
-      dom.inspConfBadge, dom.inspEtaSub, dom.inspTrackId, dom.inspShiftDesc,
-      dom.inspTbMin, dom.inspTbC, dom.inspCoolingRate, dom.inspAreaGrowth,
+      dom.inspConfBadge, dom.inspEtaSub, dom.inspSummary, dom.inspTrackId, dom.inspShiftDesc,
+      dom.inspTbMin, dom.inspTbC, dom.inspCoolingRate, dom.inspRainRate,
       dom.inspAreaTotal, dom.inspVelocity, dom.inspDirection, dom.inspDirDeg,
     ].forEach((el) => { el.textContent = "—"; });
+    dom.inspTrackId.textContent = "Track ID: —";
     dom.inspStatusBadge.className = "status-pill";
     dom.inspStatusBadge.textContent = "—";
     dom.inspHeadline.textContent = "—";
@@ -341,74 +412,128 @@
     }
   }
 
+  const ALERT_STYLES = {
+    danger: { cls: "status-warning", bar: "warn", text: "เตือนฝน" },
+    warning: { cls: "status-watch", bar: "watch", text: "เฝ้าระวัง" },
+    notice: { cls: "status-watch", bar: "watch", text: "เฝ้าระวัง" },
+    safe: { cls: "status-clear", bar: "clear", text: "ปลอดภัย" },
+  };
+
+  function formatKmh(speedMs) {
+    return speedMs == null ? "—" : `${(speedMs * 3.6).toFixed(0)} กม./ชม.`;
+  }
+
   function renderInspector(data) {
-
-    // Status & Severity Badge
-    const severity = data.severity || "NORMAL";
+    const alert = ALERT_STYLES[data.alert_level] || ALERT_STYLES.safe;
     dom.inspStatusBadge.className = "status-pill";
-    if (severity === "CRIMSON_WARNING") {
-      dom.inspStatusBadge.classList.add("status-warning");
-      dom.inspStatusBadge.textContent = "เตือนฝนเริ่มตก";
-      dom.inspConfBar.dataset.state = "warn";
-    } else if (severity === "CONVECTIVE_WATCH" || severity === "DEVELOPING") {
-      dom.inspStatusBadge.classList.add("status-watch");
-      dom.inspStatusBadge.textContent = "เฝ้าระวังกลุ่มเมฆ";
-      dom.inspConfBar.dataset.state = "watch";
-    } else {
-      dom.inspStatusBadge.classList.add("status-clear");
-      dom.inspStatusBadge.textContent = "อากาศปลอดภัย";
-      dom.inspConfBar.dataset.state = "clear";
+    dom.inspStatusBadge.classList.add(alert.cls);
+    dom.inspStatusBadge.textContent = data.status_label || alert.text;
+    dom.inspConfBar.dataset.state = alert.bar;
+
+    const metrics = data.metrics || {};
+    const p30 = metrics.p_within_30min;
+    const pct = p30 == null ? 0 : Math.max(0, Math.min(100, Math.round(p30 * 100)));
+    dom.inspHeadline.textContent = data.status_label || "ตรวจวัดสภาพอากาศสำเร็จ";
+    dom.inspConfBadge.textContent = p30 == null ? "โอกาสฝน 30 น. —" : `โอกาสฝน 30 น. ${pct}%`;
+    dom.inspConfBar.style.width = `${pct}%`;
+
+    const subParts = [];
+    if (metrics.eta_median_th) subParts.push(`เวลาท้องถิ่น ${metrics.eta_median_th}`);
+    if (Array.isArray(metrics.eta_window_th) && metrics.eta_window_th.length === 2) {
+      subParts.push(`ช่วง ${metrics.eta_window_th[0]} – ${metrics.eta_window_th[1]}`);
     }
+    if (metrics.rain_rate_mm_hr != null) subParts.push(`ฝน ${metrics.rain_rate_mm_hr} มม./ชม.`);
+    if (metrics.distance_km != null) subParts.push(`ห่าง ${metrics.distance_km} กม.`);
+    dom.inspEtaSub.textContent = subParts.join(" | ") || `รอบสแกน ${data.scan_time_th || "—"}`;
+    dom.inspSummary.textContent = data.summary_th || "—";
 
-    // Headline & Confidence
-    const conf = Math.max(0, Math.min(100, Number(data.confidence_score) || 0));
-    dom.inspHeadline.textContent = data.headline || "ตรวจวัดสภาพอากาศสำเร็จ";
-    dom.inspConfBadge.textContent = `ความมั่นใจ ${conf}%`;
-    dom.inspConfBar.style.width = `${conf}%`;
-
-    const distText = data.distance_km != null ? ` | ห่างจากแกนเมฆ ${data.distance_km} กม.` : "";
-    dom.inspEtaSub.textContent = `เวลาท้องถิ่น ${data.eta_time_thai} (${data.eta_time_utc})${distText}`;
-
-    // Track Physics & Parallax Badge
-    const track = data.track;
-    if (track) {
-      state.selectedTrackId = track.object_id;
-      dom.inspParallaxTag.hidden = false;
-      dom.inspTrackId.textContent = `Track ID: ${track.track_id || track.object_id}`;
+    const obj = data.target_object;
+    if (obj) {
+      state.selectedTrackId = obj.object_id;
+      dom.inspParallaxTag.hidden = !(obj.geometry_parallax_corrected && obj.parallax_shift_km);
+      dom.inspTrackId.textContent = `Track ID: ${obj.object_id}`;
       dom.inspShiftDesc.textContent = "ปรับแก้พิกัดตกกระทบพื้นดิน: ";
       const shiftStrong = document.createElement("strong");
-      shiftStrong.textContent = `${track.parallax_shift_km} กม. ${track.parallax_bearing}`;
+      shiftStrong.textContent = `${obj.parallax_shift_km ?? "—"} กม.`;
       dom.inspShiftDesc.append(shiftStrong, " (True Ground Footprint)");
 
-      dom.inspTbMin.textContent = `${track.min_bt} K`;
-      dom.inspTbC.textContent = `(${track.min_bt_c} °C)`;
-      dom.inspCoolingRate.textContent = `${track.cooling_rate} K/min`;
-      dom.inspCoolingRate.dataset.tone = track.cooling_rate < 0 ? "warn" : "";
-      dom.inspAreaGrowth.textContent = `${track.area_growth >= 0 ? "+" : ""}${track.area_growth} km²`;
-      dom.inspAreaTotal.textContent = `${track.area_km2} km²`;
-      dom.inspVelocity.textContent = `${track.speed_kmh} กม./ชม.`;
-      dom.inspDirection.textContent = track.compass_dir;
-      dom.inspDirDeg.textContent = `${track.direction_deg}° (${track.compass_thai || track.compass_dir})`;
+      const bt = obj.cloud_top ? obj.cloud_top.min_bt_10p4 : null;
+      const cooling = obj.cloud_top ? obj.cloud_top.cooling_rate_10min_K : null;
+      const motion = obj.motion || {};
+      dom.inspTbMin.textContent = bt == null ? "—" : `${bt} K`;
+      dom.inspTbC.textContent = bt == null ? "—" : `(${(bt - 273.15).toFixed(1)} °C)`;
+      dom.inspCoolingRate.textContent = cooling == null ? "—" : `${cooling} K/min`;
+      dom.inspCoolingRate.dataset.tone = cooling != null && cooling < 0 ? "warn" : "";
+      dom.inspRainRate.textContent = metrics.rain_rate_mm_hr == null ? "—" : `${metrics.rain_rate_mm_hr} มม./ชม.`;
+      dom.inspAreaTotal.textContent = obj.area_km2 == null ? "—" : `${obj.area_km2} km²`;
+      dom.inspVelocity.textContent = formatKmh(motion.speed_ms);
+      dom.inspDirection.textContent = motion.direction_deg == null ? "—" : compassThai(motion.direction_deg);
+      dom.inspDirDeg.textContent = motion.direction_deg == null ? "—" : `${motion.direction_deg}° (${compassThai(motion.direction_deg)})`;
     } else {
       state.selectedTrackId = null;
       dom.inspParallaxTag.hidden = true;
       dom.inspTrackId.textContent = "Track ID: —";
-      dom.inspShiftDesc.textContent = "ไม่พบกลุ่มเมฆพาความร้อนในรัศมีเฝ้าระวัง 45 กม.";
+      dom.inspShiftDesc.textContent = "ไม่พบกลุ่มเมฆพาความร้อนในรัศมีเฝ้าระวัง";
       dom.inspTbMin.textContent = "—";
       dom.inspTbC.textContent = "—";
       dom.inspCoolingRate.textContent = "—";
       dom.inspCoolingRate.dataset.tone = "";
-      dom.inspAreaGrowth.textContent = "—";
+      dom.inspRainRate.textContent = "—";
       dom.inspAreaTotal.textContent = "—";
       dom.inspVelocity.textContent = "—";
       dom.inspDirection.textContent = "—";
       dom.inspDirDeg.textContent = "—";
     }
 
-    dom.btnExportCsv.disabled = !state.selectedTrackId;
+    state.selectedHistory = [];
+    dom.btnExportCsv.disabled = true;
+    renderMicroTimeseries([]);
+    if (state.selectedTrackId) loadTrackHistory(state.selectedTrackId);
+  }
 
-    // Render Micro-Timeseries Chart
-    renderMicroTimeseries(data.track_history || []);
+  async function loadTrackHistory(objectId) {
+    try {
+      const res = await fetch(`/api/objects/${encodeURIComponent(objectId)}/history`);
+      if (!res.ok) throw new Error(`History failed (${res.status})`);
+      const data = await res.json();
+      if (state.selectedTrackId !== objectId) return; // a newer lock won
+      state.selectedHistory = Array.isArray(data.history) ? data.history : [];
+      const points = state.selectedHistory
+        .filter((h) => h.min_bt != null)
+        .map((h) => ({
+          time_short: h.stamp ? `${h.stamp.slice(9, 11)}:${h.stamp.slice(11, 13)}` : "—",
+          min_bt: h.min_bt,
+          onset_prob: h.p30 == null ? 0 : h.p30 * 100,
+        }));
+      renderMicroTimeseries(points);
+      dom.btnExportCsv.disabled = state.selectedHistory.length === 0;
+    } catch (err) {
+      console.error("[History] Error:", err);
+      if (state.selectedTrackId !== objectId) return;
+      renderMicroTimeseries([]);
+      dom.btnExportCsv.disabled = true;
+    }
+  }
+
+  function exportTrackCsv() {
+    if (!state.selectedHistory.length) return;
+    const cols = ["stamp", "scan_time", "status", "min_bt", "cooling_rate", "rain_rate", "p30", "p60"];
+    const lines = [cols.join(",")];
+    state.selectedHistory.forEach((row) => {
+      lines.push(cols.map((c) => {
+        const text = row[c] == null ? "" : String(row[c]);
+        return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      }).join(","));
+    });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `convrain_${state.selectedTrackId || "track"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   // --------------------------------------------------------------------------
@@ -548,73 +673,116 @@
   }
 
   // --------------------------------------------------------------------------
-  // Map Layer Rendering: Footprints, Parallax Vectors, Motion
+  // Map Layer Rendering: Satellite deck, footprints, trajectories, impacts
   // --------------------------------------------------------------------------
+  function objectMap(data) {
+    const byId = new Map();
+    ((data && data.doc && data.doc.objects) || []).forEach((o) => byId.set(o.object_id, o));
+    return byId;
+  }
+
+  function isWarningObject(obj) {
+    const p30 = (obj.onset && obj.onset.p_within_30min) || 0;
+    return p30 >= 0.5 || obj.status === "raining" || obj.status === "peak";
+  }
+
+  function compassThai(deg) {
+    const dirs = ["เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก", "ตะวันตกเฉียงเหนือ"];
+    return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+  }
+
+  function extendBoundsWithGeometry(bounds, geom) {
+    if (!geom || !geom.coordinates) return;
+    const walk = (coords) => {
+      if (typeof coords[0] === "number") bounds.extend([coords[1], coords[0]]);
+      else coords.forEach(walk);
+    };
+    walk(geom.coordinates);
+  }
+
   function renderMapLayers(data) {
     layerFootprints.clearLayers();
     layerRawFootprints.clearLayers();
     layerParallaxVectors.clearLayers();
     layerMotionVectors.clearLayers();
+    layerImpactZones.clearLayers();
+
+    renderSatelliteClouds(data);
 
     if (!data) return;
 
-    // 1. Ground Footprints Layer (True Ground Impact with Chaikin Smoothing)
-    if (state.layers.footprints && data.footprints && data.footprints.features) {
-      data.footprints.features.forEach((feat) => {
-        const props = feat.properties;
-        if (state.layers.warningOnly && !props.warning) {
-          return;
-        }
+    const byId = objectMap(data);
+    const objects = [...byId.values()];
 
-        // Earth Tone Color Spectrum based on temperature and warning
-        let fillColor = "#4A6B82"; // Mineral River Slate
+    // Level of detail: keep the busiest cells when a real scan has many objects.
+    const zoom = map ? map.getZoom() : 7;
+    const maxCells = zoom >= 9 ? 160 : zoom >= 8 ? 65 : 30;
+    const cellRank = (obj) => (isWarningObject(obj) ? 1000 : 0) + ((obj.onset && obj.onset.p_within_30min) || 0) * 100;
+    let footprintFeatures = (data.footprints && data.footprints.features) || [];
+    if (footprintFeatures.length > maxCells) {
+      footprintFeatures = [...footprintFeatures].sort((a, b) => {
+        const oa = byId.get(a.id || (a.properties && a.properties.object_id)) || {};
+        const ob = byId.get(b.id || (b.properties && b.properties.object_id)) || {};
+        return cellRank(ob) - cellRank(oa);
+      }).slice(0, maxCells);
+    }
+
+    // 1. Ground footprints, joined with their object record
+    if (state.layers.footprints && footprintFeatures.length) {
+      footprintFeatures.forEach((feat) => {
+        const oid = feat.id || (feat.properties && feat.properties.object_id);
+        const obj = byId.get(oid);
+        if (!obj) return;
+        const warn = isWarningObject(obj);
+        if (state.layers.warningOnly && !warn) return;
+
+        const minBt = (obj.cloud_top && obj.cloud_top.min_bt_10p4) ?? 300;
+        let fillColor = "#4A6B82";
         let strokeColor = "#7E9AA8";
-        let fillOpacity = 0.55;
-
-        if (props.warning) {
-          fillColor = "#DE7A5E"; // Burnt Terracotta
+        let fillOpacity = 0.5;
+        if (warn) {
+          fillColor = "#DE7A5E";
           strokeColor = "#F0A48E";
-          fillOpacity = 0.68;
-        } else if (props.min_bt < 210) {
-          fillColor = "#8D4E5B"; // Clay Wine / Deep Plum
-          strokeColor = "#D99B52"; // Warm Ochre
-        } else if (props.min_bt < 230) {
-          fillColor = "#6B5B75"; // Muted Slate Mauve
-          strokeColor = "#8EAEBA"; // River Slate
-        } else if (props.status === "developing") {
-          fillColor = "#C98E4B"; // Sandstone Amber
+          fillOpacity = 0.62;
+        } else if (minBt < 210) {
+          fillColor = "#8D4E5B";
+          strokeColor = "#D99B52";
+        } else if (minBt < 230) {
+          fillColor = "#6B5B75";
+          strokeColor = "#8EAEBA";
+        } else if (obj.status === "developing") {
+          fillColor = "#C98E4B";
           strokeColor = "#D99B52";
         }
 
-        const smoothedFeat = {
-          ...feat,
-          geometry: smoothGeometry(feat.geometry, 2),
-        };
+        const geometry = state.layers.smooth ? smoothGeometry(feat.geometry, 2) : feat.geometry;
+        const [pcLon, pcLat] = obj.geometry ? obj.geometry.coordinates : [0, 0];
+        const p30 = ((obj.onset && obj.onset.p_within_30min) || 0) * 100;
+        const cooling = obj.cloud_top ? obj.cloud_top.cooling_rate_10min_K : null;
+        const minBtC = (minBt - 273.15).toFixed(1);
+        const shift = obj.parallax_shift_km;
 
-        const geo = L.geoJSON(smoothedFeat, {
+        const geo = L.geoJSON({ ...feat, geometry }, {
           style: {
             color: strokeColor,
-            weight: props.warning ? 2 : 1.2,
-            fillColor: fillColor,
-            fillOpacity: fillOpacity,
-            className: props.warning ? "footprint-warn" : "footprint",
+            weight: warn ? 2 : 1.2,
+            fillColor,
+            fillOpacity,
+            className: warn ? "footprint-warn" : "footprint",
           },
         });
 
-        // Hover & Click interaction
         geo.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
-          lockTargetReticle(props.pc_lat, props.pc_lon);
+          lockTargetReticle(pcLat, pcLon);
         });
 
         geo.bindTooltip(
-          `
-          <div class="tooltip-title">${props.track_id}</div>
-          <div class="tooltip-row"><span>อุณหภูมิยอดเมฆต่ำสุด</span> <strong>${props.min_bt} K (${props.min_bt_c} °C)</strong></div>
-          <div class="tooltip-row"><span>อัตราเย็นลง</span> <strong>${props.cooling_rate} K/min</strong></div>
-          <div class="tooltip-row"><span>แก้ Parallax</span> <strong>${props.parallax_shift_km} กม. ${props.parallax_bearing}</strong></div>
-          <div class="tooltip-row"><span>โอกาสเกิดฝน</span> <strong>${Math.round(props.p30 * 100)}%</strong></div>
-          `,
+          `<div class="tooltip-title">${oid}</div>
+           <div class="tooltip-row"><span>อุณหภูมิยอดเมฆต่ำสุด</span> <strong>${minBt.toFixed(1)} K (${minBtC} °C)</strong></div>
+           <div class="tooltip-row"><span>อัตราเย็นลง</span> <strong>${cooling == null ? "—" : cooling + " K/min"}</strong></div>
+           <div class="tooltip-row"><span>แก้ Parallax</span> <strong>${shift == null ? "—" : shift + " กม."}</strong></div>
+           <div class="tooltip-row"><span>โอกาสเกิดฝน 30 น.</span> <strong>${Math.round(p30)}%</strong></div>`,
           { sticky: true, className: "hud-tooltip" }
         );
 
@@ -622,62 +790,218 @@
       });
     }
 
-    // 2. Raw Satellite Footprints Layer (Dashed gray outline)
-    if ((state.layers.rawSatellite || state.layers.compareParallax) && data.raw_footprints && data.raw_footprints.features) {
-      data.raw_footprints.features.forEach((feat) => {
-        const props = feat.properties;
-        if (state.layers.warningOnly && !props.warning) return;
-
-        const smoothedFeat = {
-          ...feat,
-          geometry: smoothGeometry(feat.geometry, 2),
-        };
-
-        L.geoJSON(smoothedFeat, {
-          style: {
-            color: "rgba(226, 218, 204, 0.45)",
-            weight: 1.2,
-            dashArray: "4, 5",
-            fill: false,
-            interactive: false,
-          },
+    // 2. Parallax vectors: raw satellite position -> corrected ground position
+    if (state.layers.parallax) {
+      objects.forEach((obj) => {
+        if (!obj.geometry || obj.lat_raw == null || obj.lon_raw == null) return;
+        const [pcLon, pcLat] = obj.geometry.coordinates;
+        const raw = [obj.lat_raw, obj.lon_raw];
+        if (Math.abs(raw[0] - pcLat) < 1e-4 && Math.abs(raw[1] - pcLon) < 1e-4) return;
+        L.polyline([raw, [pcLat, pcLon]], {
+          color: "rgba(142, 174, 186, 0.75)",
+          weight: 1.5,
+          dashArray: "2, 3",
+          interactive: false,
+        }).addTo(layerParallaxVectors);
+        L.circleMarker(raw, {
+          radius: 3,
+          color: "rgba(142, 174, 186, 0.85)",
+          weight: 1,
+          fill: false,
+          interactive: false,
         }).addTo(layerRawFootprints);
       });
     }
 
-    // 3. Parallax Displacement Vectors (River Slate line connecting raw -> corrected)
-    if (state.layers.parallax && data.parallax_vectors && data.parallax_vectors.features) {
-      data.parallax_vectors.features.forEach((feat) => {
-        const props = feat.properties;
-        const line = L.geoJSON(feat, {
-          style: {
-            color: "rgba(142, 174, 186, 0.75)",
-            weight: 1.5,
-            dashArray: "2, 3",
-          },
-        });
-
-        line.bindTooltip(
-          `${props.shift_km} กม. ${props.bearing}`,
+    // 3. Forward trajectories
+    if (state.layers.motion && Array.isArray(data.trajectories)) {
+      data.trajectories.slice(0, maxCells).forEach((traj) => {
+        if (!traj.path || traj.path.length < 2) return;
+        const pts = traj.path.map(([lon, lat]) => [lat, lon]);
+        L.polyline(pts, {
+          color: "rgba(201, 168, 124, 0.8)",
+          weight: 1.5,
+          dashArray: "2, 4",
+        }).bindTooltip(
+          `${traj.speed_kmh} กม./ชม. · ${compassThai(traj.direction_deg)}`,
           { sticky: true, className: "hud-tooltip" }
-        );
-        line.addTo(layerParallaxVectors);
-      });
-    }
-
-    // 4. Motion Vector Trajectories (Warm Sandstone Arrows & Cones)
-    if (state.layers.motion && data.motion_vectors && data.motion_vectors.features) {
-      data.motion_vectors.features.forEach((feat) => {
-        const props = feat.properties;
-        L.geoJSON(feat, {
-          style: {
-            color: "rgba(201, 168, 124, 0.85)",
-            weight: 1.8,
-          },
+        ).addTo(layerMotionVectors);
+        L.circleMarker(pts[pts.length - 1], {
+          radius: 2.5,
+          color: "rgba(201, 168, 124, 0.9)",
+          fillOpacity: 0.8,
+          interactive: false,
         }).addTo(layerMotionVectors);
       });
     }
+
+    // 4. Impact zones (projected landfall + ETA)
+    if (state.layers.impacts && data.impact_zones && data.impact_zones.features) {
+      data.impact_zones.features.slice(0, maxCells).forEach((feat) => {
+        const props = feat.properties || {};
+        if (state.layers.warningOnly && (props.p_within_30min || 0) < 0.5 && !(props.rain_rate_mm_hr > 0)) return;
+        const geometry = state.layers.smooth ? smoothGeometry(feat.geometry, 2) : feat.geometry;
+        const layer = L.geoJSON({ ...feat, geometry }, {
+          style: {
+            color: "rgba(222, 122, 94, 0.8)",
+            weight: 1.2,
+            dashArray: "5, 4",
+            fillColor: "rgba(222, 122, 94, 0.12)",
+            fillOpacity: 1,
+          },
+        });
+        const p30 = props.p_within_30min == null ? "—" : `${Math.round(props.p_within_30min * 100)}%`;
+        layer.bindTooltip(
+          `<div class="tooltip-title">พื้นที่คาดฝนตก · ${props.object_id}</div>
+           <div class="tooltip-row"><span>คาดถึง</span> <strong>${props.eta_th || "—"}</strong></div>
+           <div class="tooltip-row"><span>ช่วงเวลา</span> <strong>${(props.eta_window_th || []).join(" – ") || "—"}</strong></div>
+           <div class="tooltip-row"><span>โอกาสฝน 30 น.</span> <strong>${p30}</strong></div>
+           <div class="tooltip-row"><span>ความเร็วเมฆ</span> <strong>${props.speed_kmh ?? "—"} กม./ชม.</strong></div>`,
+          { sticky: true, className: "hud-tooltip" }
+        );
+        layer.on("click", (e) => {
+          L.DomEvent.stopPropagation(e);
+          const c = props.target_center;
+          if (c && c.length === 2) lockTargetReticle(c[1], c[0]);
+        });
+        layer.addTo(layerImpactZones);
+      });
+    }
   }
+
+  // Satellite cloud deck as a soft canvas overlay under the weather vectors.
+  function renderSatelliteClouds(data) {
+    if (satelliteOverlay && map.hasLayer(satelliteOverlay)) map.removeLayer(satelliteOverlay);
+    satelliteOverlay = null;
+    if (!state.layers.satellite || !data) return;
+
+    const objects = (data.doc && data.doc.objects) || [];
+    const footprints = (data.footprints && data.footprints.features) || [];
+    if (!objects.length && !footprints.length) return;
+
+    const bounds = L.latLngBounds([]);
+    footprints.forEach((f) => extendBoundsWithGeometry(bounds, f.geometry));
+    if (!bounds.isValid()) {
+      objects.forEach((o) => {
+        if (o.geometry) bounds.extend([o.geometry.coordinates[1], o.geometry.coordinates[0]]);
+      });
+    }
+    if (!bounds.isValid()) return;
+    bounds.pad(0.15);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 1024;
+    const ctx = canvas.getContext("2d");
+    const sw = bounds.getSouth(), ne = bounds.getNorth();
+    const ww = bounds.getWest(), ee = bounds.getEast();
+    const toPx = (lat, lon) => ({
+      x: ((lon - ww) / (ee - ww)) * canvas.width,
+      y: ((ne - lat) / (ne - sw)) * canvas.height,
+    });
+
+    const isDark = initialTheme() === "dark";
+    const fpById = new Map();
+    footprints.forEach((f) => {
+      const oid = f.id || (f.properties && f.properties.object_id);
+      if (oid) fpById.set(oid, f);
+    });
+
+    const sorted = [...objects].sort((a, b) => {
+      const ha = (a.cloud_top && a.cloud_top.cloud_top_height_km) || 0;
+      const hb = (b.cloud_top && b.cloud_top.cloud_top_height_km) || 0;
+      return hb - ha;
+    }).slice(0, 140);
+
+    ctx.save();
+    ctx.filter = "blur(12px)";
+    sorted.forEach((obj) => {
+      const feat = fpById.get(obj.object_id);
+      if (!feat || !feat.geometry) return;
+      const minBt = (obj.cloud_top && obj.cloud_top.min_bt_10p4) ?? 250;
+      const coldness = Math.max(0, Math.min(1, (273 - minBt) / 60));
+      const rings = feat.geometry.type === "Polygon" ? feat.geometry.coordinates : [];
+      rings.forEach((origRing) => {
+        const ring = state.layers.smooth ? chaikinSmoothRing(origRing, 2) : origRing;
+        ctx.beginPath();
+        ring.forEach((pt, idx) => {
+          const px = toPx(pt[1], pt[0]);
+          if (idx === 0) ctx.moveTo(px.x, px.y);
+          else ctx.lineTo(px.x, px.y);
+        });
+        ctx.closePath();
+        const alpha = isDark ? 0.10 + coldness * 0.14 : 0.08 + coldness * 0.11;
+        ctx.fillStyle = isDark ? `rgba(214, 230, 245, ${alpha})` : `rgba(70, 90, 112, ${alpha})`;
+        ctx.fill();
+      });
+    });
+    ctx.restore();
+
+    // Soft halos at cell centres, stretched along the motion vector.
+    ctx.save();
+    ctx.filter = "blur(16px)";
+    sorted.slice(0, 80).forEach((obj) => {
+      if (!obj.geometry) return;
+      const [lon, lat] = obj.geometry.coordinates;
+      const c = toPx(lat, lon);
+      const motion = obj.motion || {};
+      const speed = motion.speed_ms || 0;
+      const dir = (((motion.direction_deg || 0) - 90) * Math.PI) / 180;
+      const minBt = (obj.cloud_top && obj.cloud_top.min_bt_10p4) ?? 250;
+      const coldness = Math.max(0, Math.min(1, (273 - minBt) / 60));
+      const h = (obj.cloud_top && obj.cloud_top.cloud_top_height_km) || 6;
+      const r = 14 + (h / 14) * 24;
+      const radius = r * (1.3 + coldness);
+      const ax = c.x + Math.cos(dir) * speed * 2;
+      const ay = c.y + Math.sin(dir) * speed * 2;
+      const g = ctx.createRadialGradient(c.x, c.y, r * 0.2, ax, ay, radius);
+      const a = isDark ? 0.10 + coldness * 0.10 : 0.08 + coldness * 0.08;
+      g.addColorStop(0, isDark ? `rgba(236, 244, 255, ${a})` : `rgba(70, 90, 112, ${a})`);
+      g.addColorStop(0.5, isDark ? `rgba(206, 224, 244, ${a * 0.6})` : `rgba(95, 115, 140, ${a * 0.6})`);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(ax, ay, radius, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    satelliteOverlay = L.imageOverlay(canvas.toDataURL("image/png"), bounds, {
+      opacity: state.satelliteOpacity,
+      pane: "satellitePane",
+      interactive: false,
+    }).addTo(map);
+  }
+
+  // Lat/lon grid for orientation; redrawn on pan/zoom.
+  function renderGraticule() {
+    layerGraticule.clearLayers();
+    if (!map || !state.layers.graticule) return;
+    const b = map.getBounds().pad(0.05);
+    const step = map.getZoom() >= 8 ? 1 : 2;
+    const style = {
+      color: "rgba(156, 147, 133, 0.35)",
+      weight: 0.7,
+      opacity: 0.8,
+      dashArray: "3, 5",
+      interactive: false,
+    };
+    const label = (latlng, text) => L.marker(latlng, {
+      pane: "graticulePane",
+      interactive: false,
+      icon: L.divIcon({ className: "graticule-label", html: text, iconSize: [30, 12] }),
+    }).addTo(layerGraticule);
+
+    for (let lat = Math.ceil(b.getSouth() / step) * step; lat <= b.getNorth(); lat += step) {
+      L.polyline([[lat, b.getWest()], [lat, b.getEast()]], { ...style, pane: "graticulePane" }).addTo(layerGraticule);
+      label([lat, b.getWest() + (b.getEast() - b.getWest()) * 0.02], `${lat}°`);
+    }
+    for (let lon = Math.ceil(b.getWest() / step) * step; lon <= b.getEast(); lon += step) {
+      L.polyline([[b.getSouth(), lon], [b.getNorth(), lon]], { ...style, pane: "graticulePane" }).addTo(layerGraticule);
+      label([b.getNorth() - (b.getNorth() - b.getSouth()) * 0.02, lon], `${lon}°`);
+    }
+  }
+
 
   // --------------------------------------------------------------------------
   // Scan Loading & Telemetry Updates
@@ -712,17 +1036,12 @@
     state.currentStamp = scanItem.stamp;
 
     // Update Scrubber UI
+    const when = scanDate(scanItem);
     dom.timelineScrubber.value = state.currentScanIndex;
-    dom.sliderStampDisplay.textContent = scanItem.display_time;
-    if (scanItem.is_forecast) {
-      dom.sliderStepDesc.textContent = `แบบจำลองคาดการณ์ล่วงหน้า +${scanItem.offset_min} นาที`;
-      dom.sliderModeBadge.textContent = "พยากรณ์ล่วงหน้า";
-      dom.sliderModeBadge.dataset.mode = "forecast";
-    } else {
-      dom.sliderStepDesc.textContent = "สแกนจริงจากดาวเทียม Himawari-9 AHI Band 13";
-      dom.sliderModeBadge.textContent = "สแกนล่าสุด";
-      dom.sliderModeBadge.dataset.mode = "observed";
-    }
+    dom.sliderStampDisplay.textContent = displayClock(when);
+    dom.sliderStepDesc.textContent = "สแกนจากดาวเทียม Himawari-9 AHI Band 13";
+    dom.sliderModeBadge.textContent = state.currentScanIndex >= latestObservedIndex(state.scans) ? "สแกนล่าสุด" : "ย้อนหลัง";
+    dom.sliderModeBadge.dataset.mode = "observed";
 
     try {
       const res = await fetch(`/api/scans/${scanItem.stamp}`);
@@ -731,12 +1050,10 @@
       state.scanData = data;
 
       // Update top telemetry
-      const tel = data.telemetry || {};
       const summary = data.summary || {};
-      dom.telScanTime.textContent = `${data.thai_time} (${data.utc_time})`;
-      dom.telLatency.textContent = tel.pipeline_latency_s != null ? `${tel.pipeline_latency_s}s` : "—";
+      dom.telScanTime.textContent = displayClock(scanDate({ scan_time: data.scan_time }));
       dom.telActiveCells.textContent = summary.total_objects != null ? summary.total_objects : "—";
-      dom.telWarnings.textContent = summary.onset_warnings != null ? summary.onset_warnings : "—";
+      dom.telWarnings.textContent = summary.warning_count != null ? summary.warning_count : "—";
       hideAppState();
       setDataStatus("live", "ข้อมูลสด");
 
@@ -812,61 +1129,39 @@
     dom.stagesBarsContainer.innerHTML = "";
     dom.boundaryLogTerminal.innerHTML = "";
 
+    dom.stageSection.hidden = true;
     try {
-      const stampParam = state.currentStamp ? `?stamp=${state.currentStamp}` : "";
-      const res = await fetch(`/api/telemetry${stampParam}`);
-      if (!res.ok) throw new Error(`Telemetry fetch failed (${res.status})`);
-      const tel = await res.json();
+      const res = await fetch("/api/monitor");
+      if (!res.ok) throw new Error(`Monitor fetch failed (${res.status})`);
+      const mon = await res.json();
+      const latest = (mon && mon.latest) || {};
 
-      dom.modalTotalLatency.textContent =
-        tel.pipeline_latency_s != null ? `${tel.pipeline_latency_s} s (${tel.pipeline_latency_ms ?? "—"} ms)` : "—";
-      dom.modalActiveTracks.textContent = tel.active_cells != null ? `${tel.active_cells} เซลล์` : "—";
-      dom.modalOnsetWarnings.textContent = tel.onset_warnings != null ? `${tel.onset_warnings} จุด` : "—";
-      const nearBoundary = Boolean(tel.boundary_flag);
-      dom.modalBoundaryStatus.textContent = nearBoundary ? `มีเซลล์ใกล้ขอบเขต ${tel.boundary_count}` : "ปกติ (อยู่ในขอบเขต)";
-      dom.modalBoundaryStatus.dataset.tone = nearBoundary ? "warn" : "ok";
-
-      dom.stagesBarsContainer.innerHTML = "";
-      (tel.stages || []).forEach((stg) => {
-        const row = document.createElement("div");
-        row.className = "stage-row";
-
-        const meta = document.createElement("div");
-        meta.className = "stage-meta";
-        const name = document.createElement("span");
-        name.className = "stage-name";
-        name.textContent = `${stg.stage}: ${stg.name}`;
-        const time = document.createElement("span");
-        time.className = "stage-time";
-        time.textContent = `${stg.ms} ms (${stg.pct}%)`;
-        meta.append(name, time);
-
-        const barBg = document.createElement("div");
-        barBg.className = "stage-bar-bg";
-        const barFill = document.createElement("div");
-        barFill.className = "stage-bar-fill";
-        barFill.style.width = `${Math.max(2, Math.min(100, stg.pct))}%`;
-        barBg.appendChild(barFill);
-
-        row.append(meta, barBg);
-        dom.stagesBarsContainer.appendChild(row);
-      });
+      if (!mon.available) {
+        dom.modalTotalLatency.textContent = "ไม่มีข้อมูล";
+      } else {
+        dom.modalTotalLatency.textContent = latest.latency_s != null ? `${latest.latency_s} s` : "—";
+        dom.modalActiveTracks.textContent = latest.n_objects != null ? `${latest.n_objects} เซลล์` : "—";
+        dom.modalOnsetWarnings.textContent = latest.n_warnings != null ? `${latest.n_warnings} จุด` : "—";
+        dom.modalBoundaryStatus.textContent = latest.scan_time || "—";
+      }
 
       dom.boundaryLogTerminal.innerHTML = "";
-      if (tel.boundary_logs && tel.boundary_logs.length) {
-        tel.boundary_logs.forEach((log) => {
-          const l = document.createElement("div");
-          l.className = "log-line";
-          l.dataset.tone = "warn";
-          l.textContent = `[ขอบเขต] ${log}`;
-          dom.boundaryLogTerminal.appendChild(l);
-        });
-      } else {
+      const detailKeys = Object.keys(latest);
+      if (!mon.available || !detailKeys.length) {
         const l = document.createElement("div");
         l.className = "log-line";
         l.dataset.tone = "ok";
-        l.textContent = "ทุกเซลล์ที่ติดตามอยู่ในขอบเขตประมวลผลปกติ";
+        l.textContent = "ไม่พบไฟล์ monitor.csv สำหรับรอบนี้";
         dom.boundaryLogTerminal.appendChild(l);
+      } else {
+        detailKeys.forEach((k) => {
+          const v = latest[k];
+          if (v === "" || v == null) return;
+          const l = document.createElement("div");
+          l.className = "log-line";
+          l.textContent = `${k}: ${v}`;
+          dom.boundaryLogTerminal.appendChild(l);
+        });
       }
     } catch (err) {
       console.error("[Modal] Error:", err);
@@ -879,6 +1174,69 @@
     dom.missionControlModal.setAttribute("aria-hidden", "true");
     if (lastModalTrigger && lastModalTrigger.isConnected) lastModalTrigger.focus();
     lastModalTrigger = null;
+  }
+
+  // --------------------------------------------------------------------------
+  // Dataset switcher & monitor telemetry
+  // --------------------------------------------------------------------------
+  async function loadDatasets() {
+    try {
+      const res = await fetch("/api/datasets");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.datasets = Array.isArray(data.datasets) ? data.datasets : [];
+      state.currentDataset = data.current || null;
+      updateDatasetButton();
+    } catch (err) {
+      console.error("[Dataset] Error:", err);
+    }
+  }
+
+  function updateDatasetButton() {
+    const ds = state.datasets.find((d) => d.id === state.currentDataset);
+    dom.datasetName.textContent = ds ? (ds.is_real ? "ข้อมูลจริง" : "ข้อมูลจำลอง") : "ชุดข้อมูล";
+    dom.btnDatasetSwitch.dataset.real = String(ds ? ds.is_real : true);
+    dom.btnDatasetSwitch.title = ds ? `สลับชุดข้อมูล · ปัจจุบัน: ${ds.name}` : "สลับชุดข้อมูล";
+    dom.btnDatasetSwitch.setAttribute("aria-label", dom.btnDatasetSwitch.title);
+  }
+
+  async function switchDataset() {
+    if (state.datasets.length < 2) return;
+    const idx = state.datasets.findIndex((d) => d.id === state.currentDataset);
+    const next = state.datasets[(idx + 1) % state.datasets.length];
+    if (!next) return;
+    dom.btnDatasetSwitch.disabled = true;
+    try {
+      const res = await fetch(`/api/datasets/${encodeURIComponent(next.id)}`, { method: "POST" });
+      if (!res.ok) throw new Error(`Switch failed (${res.status})`);
+      state.currentDataset = next.id;
+      updateDatasetButton();
+      stopPlayback();
+      state.scans = [];
+      state.lastStampsKey = "";
+      state.currentScanIndex = 0;
+      state.scanData = null;
+      clearLiveView();
+      await loadScans();
+    } catch (err) {
+      console.error("[Dataset] Error:", err);
+      dom.datasetName.textContent = "สลับไม่สำเร็จ";
+      setTimeout(updateDatasetButton, 2000);
+    } finally {
+      dom.btnDatasetSwitch.disabled = false;
+    }
+  }
+
+  async function loadMonitorStats() {
+    try {
+      const res = await fetch("/api/monitor");
+      if (!res.ok) return;
+      const mon = await res.json();
+      const latest = (mon && mon.latest) || {};
+      dom.telLatency.textContent = mon.available && latest.latency_s != null ? `${latest.latency_s}s` : "—";
+    } catch (err) {
+      // Latency stays unknown; the scan view is unaffected.
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -972,30 +1330,49 @@
       });
     });
 
+    dom.btnDatasetSwitch.addEventListener("click", switchDataset);
+
     const layerBindings = [
       [dom.btnLayerFootprints, "footprints"],
+      [dom.btnLayerSatellite, "satellite"],
       [dom.btnLayerParallax, "parallax"],
       [dom.btnLayerMotion, "motion"],
+      [dom.btnLayerImpacts, "impacts"],
+      [dom.btnLayerGraticule, "graticule"],
+      [dom.btnToggleSmooth, "smooth"],
       [dom.btnFilterWarning, "warningOnly"],
-      [dom.btnCompareParallax, "compareParallax"],
     ];
     layerBindings.forEach(([btn, key]) => {
       btn.addEventListener("click", () => {
         const next = !state.layers[key];
         state.layers[key] = next;
-        if (key === "compareParallax") state.layers.rawSatellite = next;
         btn.setAttribute("aria-pressed", String(next));
-        renderMapLayers(state.scanData);
+        if (key === "satellite") {
+          dom.opacityRow.hidden = !next;
+        }
+        if (key === "graticule") {
+          renderGraticule();
+        } else {
+          renderMapLayers(state.scanData);
+        }
       });
+    });
+
+    dom.sliderCloudOpacity.addEventListener("input", (e) => {
+      const pct = parseInt(e.target.value, 10);
+      state.satelliteOpacity = pct / 100;
+      dom.lblCloudOpacity.textContent = `${pct}%`;
+      if (satelliteOverlay) satelliteOverlay.setOpacity(state.satelliteOpacity);
+    });
+
+    dom.btnToggleLegend.addEventListener("click", () => {
+      const collapsed = dom.legendCard.classList.toggle("collapsed");
+      dom.btnToggleLegend.setAttribute("aria-expanded", String(!collapsed));
     });
 
     dom.btnCloseInspector.addEventListener("click", closeInspector);
 
-    dom.btnExportCsv.addEventListener("click", () => {
-      if (state.selectedTrackId) {
-        window.open(`/api/objects/${state.selectedTrackId}/export`, "_blank");
-      }
-    });
+    dom.btnExportCsv.addEventListener("click", exportTrackCsv);
 
     dom.timelineScrubber.addEventListener("input", (e) => {
       stopPlayback();
@@ -1064,6 +1441,8 @@
     dom.telActiveCells.textContent = "—";
     dom.telWarnings.textContent = "—";
     dom.lblNowMarker.textContent = "NOW —";
+    dom.lblZoneStart.textContent = "เริ่ม —";
+    dom.lblZoneEnd.textContent = "— รอบ";
     dom.sliderStampDisplay.textContent = "—";
     dom.sliderStepDesc.textContent = "—";
     dom.sliderModeBadge.textContent = "—";
@@ -1074,7 +1453,10 @@
     state.scans = scans;
     state.lastStampsKey = timestampsKey(scans);
     dom.timelineScrubber.max = Math.max(0, scans.length - 1);
-    dom.lblNowMarker.textContent = `NOW ${scans[latestObservedIndex(scans)].thai_time}`;
+    const latestIdx = latestObservedIndex(scans);
+    dom.lblNowMarker.textContent = `NOW ${thaiClock(scanDate(scans[latestIdx]))}`;
+    dom.lblZoneStart.textContent = `เริ่ม ${thaiClock(scanDate(scans[0]))}`;
+    dom.lblZoneEnd.textContent = `${scans.length} รอบ`;
     setTimelineEnabled(true);
     dom.btnOpenTelemetry.disabled = false;
     hideAppState();
@@ -1193,6 +1575,8 @@
     initMap();
     setupEventListeners();
     setTimelineEnabled(false);
+    loadDatasets();
+    loadMonitorStats();
     await loadScans();
   }
 

@@ -119,12 +119,28 @@
         </div>
       </div>
 
+      <button id="btn-dataset-switch" class="dataset-switch" type="button" title="สลับชุดข้อมูล">
+        <span class="dataset-dot" aria-hidden="true"></span>
+        <span id="dataset-name" class="dataset-name">ชุดข้อมูล</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h12M4 17h12M16 4l3 3-3 3M8 14l-3 3 3 3"/></svg>
+      </button>
+
       <div class="layer-list">
         <button id="btn-layer-footprints" class="layer-btn" type="button" aria-pressed="true">ขอบเขตก้อนเมฆบนพื้นดิน</button>
-        <button id="btn-layer-parallax" class="layer-btn" type="button" aria-pressed="true">เวกเตอร์ Parallax</button>
+        <button id="btn-layer-satellite" class="layer-btn" type="button" aria-pressed="true">เมฆดาวเทียม</button>
+        <div class="opacity-row" id="opacity-row">
+          <div class="opacity-head">
+            <label for="slider-cloud-opacity">ความทึบแสงเมฆ</label>
+            <span id="lbl-cloud-opacity" class="font-mono">35%</span>
+          </div>
+          <input type="range" id="slider-cloud-opacity" min="10" max="80" step="5" value="35" aria-label="ความทึบแสงของเมฆดาวเทียม">
+        </div>
         <button id="btn-layer-motion" class="layer-btn" type="button" aria-pressed="true">ทิศทางการเคลื่อนที่</button>
+        <button id="btn-layer-impacts" class="layer-btn" type="button" aria-pressed="true">พื้นที่คาดฝนตก</button>
         <button id="btn-filter-warning" class="layer-btn filter-btn" type="button" aria-pressed="false" title="ซ่อนกลุ่มเมฆที่ไม่มีการเตือนฝน">เฉพาะเซลล์เตือนฝน</button>
-        <button id="btn-compare-parallax" class="layer-btn" type="button" aria-pressed="false" title="ซ้อนตำแหน่งก่อนและหลังแก้ Parallax เพื่อตรวจความคลาดเคลื่อน">เทียบตำแหน่งก่อน-หลังแก้ Parallax</button>
+        <button id="btn-layer-graticule" class="layer-btn" type="button" aria-pressed="true">เส้นพิกัดภูมิศาสตร์</button>
+        <button id="btn-layer-parallax" class="layer-btn" type="button" aria-pressed="true">เวกเตอร์ Parallax</button>
+        <button id="btn-toggle-smooth" class="layer-btn" type="button" aria-pressed="true">ขอบเมฆโค้งมน</button>
       </div>
 
       <p class="panel-hint">Parallax = แก้ตำแหน่งเมฆจากมุมมองดาวเทียมให้ตรงพื้นดิน</p>
@@ -133,19 +149,24 @@
     </aside>
 
     <section class="legend-card" aria-label="สเกลอุณหภูมิยอดเมฆ">
-      <span class="legend-title" title="Band 13 = ช่องอินฟราเรด 10.4 µm สำหรับวัดอุณหภูมิยอดเมฆ">อุณหภูมิยอดเมฆ (Himawari-9 Band 13)</span>
-      <div class="legend-bar" role="img" aria-label="สเกลจากอุ่นกว่า 250 เคลวิน ถึงต่ำกว่า 200 เคลวิน"></div>
-      <div class="legend-labels">
-        <span>&gt;250K</span>
-        <span>240K</span>
-        <span>230K</span>
-        <span>210K</span>
-        <span>&lt;200K</span>
-      </div>
-      <div class="legend-sub">
-        <span><i class="dot dot-info"></i>ปกติ / กำลังพัฒนา</span>
-        <span><i class="dot dot-watch"></i>เฝ้าระวัง</span>
-        <span><i class="dot dot-warn"></i>เตือนฝนตก</span>
+      <button id="btn-toggle-legend" class="legend-head" type="button" aria-expanded="true" aria-controls="legend-body">
+        <span class="legend-title" title="Band 13 = ช่องอินฟราเรด 10.4 µm สำหรับวัดอุณหภูมิยอดเมฆ">อุณหภูมิยอดเมฆ (Himawari-9 Band 13)</span>
+        <svg class="icon legend-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="legend-body" class="legend-body">
+        <div class="legend-bar" role="img" aria-label="สเกลจากอุ่นกว่า 250 เคลวิน ถึงต่ำกว่า 200 เคลวิน"></div>
+        <div class="legend-labels">
+          <span>&gt;250K</span>
+          <span>240K</span>
+          <span>230K</span>
+          <span>210K</span>
+          <span>&lt;200K</span>
+        </div>
+        <div class="legend-sub">
+          <span><i class="dot dot-info"></i>ปกติ / กำลังก่อตัว</span>
+          <span><i class="dot dot-watch"></i>เฝ้าระวัง</span>
+          <span><i class="dot dot-warn"></i>เตือนฝนตก</span>
+        </div>
       </div>
     </section>
 
@@ -173,6 +194,7 @@
             <div class="confidence-fill" id="insp-conf-bar" data-state="clear"></div>
           </div>
           <p class="hero-sub" id="insp-eta-sub">—</p>
+          <p class="hero-detail" id="insp-summary">—</p>
         </section>
 
         <section class="track-card" aria-label="การแก้ไขตำแหน่ง Parallax">
@@ -198,9 +220,9 @@
             </div>
           </div>
           <div class="metric-card">
-            <span class="metric-label">การขยายพื้นที่ (10 นาที)</span>
+            <span class="metric-label">อัตราฝน (Rain rate)</span>
             <div class="metric-value-row">
-              <span class="metric-value font-mono" id="insp-area-growth">—</span>
+              <span class="metric-value font-mono" id="insp-rain-rate">—</span>
             </div>
             <span class="metric-note">พื้นที่รวม <span class="font-mono" id="insp-area-total">—</span></span>
           </div>
@@ -256,9 +278,9 @@
 
     <div class="scrubber">
       <div class="scrubber-zones" aria-hidden="true">
-        <span class="zone-observed"><i class="dot dot-info"></i>อดีต 3 ชม.</span>
+        <span class="zone-observed"><i class="dot dot-info"></i><span id="lbl-zone-start">เริ่ม —</span></span>
         <span class="now-pill" id="lbl-now-marker">NOW —</span>
-        <span class="zone-forecast"><i class="dot dot-warn"></i>คาดการณ์ +60 น.</span>
+        <span class="zone-forecast" id="lbl-zone-end">— รอบ</span>
       </div>
       <input type="range" id="timeline-scrubber" class="timeline-slider" min="0" max="0" value="0" step="1" aria-label="เลือกรอบเวลา" disabled>
       <div class="scrubber-meta">
@@ -293,18 +315,18 @@
             <span class="summary-value font-mono" id="modal-onset-warnings">—</span>
           </div>
           <div class="summary-box">
-            <span class="summary-label">ขอบเขตพื้นที่ประมวลผล</span>
+            <span class="summary-label">รอบสแกนล่าสุด</span>
             <span class="summary-value font-mono" id="modal-boundary-status">—</span>
           </div>
         </div>
 
-        <section>
+        <section id="stage-section">
           <h3 class="section-title">เวลาของแต่ละขั้นตอน (Stage 1–6)</h3>
           <div class="stages-list" id="stages-bars-container"></div>
         </section>
 
-        <section>
-          <h3 class="section-title">บันทึกเซลล์ใกล้ขอบเขตพื้นที่</h3>
+        <section id="log-section">
+          <h3 class="section-title">รายละเอียด monitor รอบล่าสุด</h3>
           <div class="log-terminal" id="boundary-log-terminal"></div>
         </section>
       </div>

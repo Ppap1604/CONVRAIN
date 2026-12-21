@@ -33,7 +33,7 @@ from convrain.scope import load_event_models  # noqa: E402
 from convrain.scope.calibrate import event_rows, fit_event_models, radar_mm10, scores, ten_minute_series, \
     training_rows  # noqa: E402
 from convrain.scope.clock import FixedClock  # noqa: E402
-from convrain.scope.hazard import from_dict  # noqa: E402
+from convrain.scope.clock import from_dict  # noqa: E402
 from convrain.synthetic import SyntheticDay  # noqa: E402
 
 STEP_PX = 6          # เกจเสมือนทุก 6 พิกเซล
@@ -131,7 +131,7 @@ def main() -> None:
     n_err, last_doc = 0, None
     for scan, _, _ in test_day.scans():
         r = pipe.step(scan)
-        write_scan_outputs(out / "realtime", r.document, r.footprints, r.timeseries, points=r.points)
+        write_scan_outputs(out / "realtime", r.document, r.footprints, r.timeseries, points=r.points, outlook=r.outlook, rainmap=r.rainmap, products=r.products)
         n_err += len(r.errors)
         if any(o["onset"]["p_within_30min"] is not None for o in r.document["objects"]):
             last_doc = r.document
