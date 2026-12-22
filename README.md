@@ -168,6 +168,7 @@ python api/main.py --port 8000 --data-dir CONVRAIN_OUTPUT
 | `api` | FastAPI อ่าน `CONVRAIN_DATA` แล้วเสิร์ฟ `/api/*` | 8000 |
 | `web` | nginx เสิร์ฟหน้าเว็บจาก `web/` และ proxy `/api` ไปที่ api | 8080 |
 | `worker` | ประมวลผล HSD ใหม่จาก `/incoming` แล้วเขียน `/output` (เปิดด้วย profile `worker`) | — |
+| `fetcher` | ดาวน์โหลด HSD รอบล่าสุดทุก `fetch.interval_s` ลง `/incoming` (เปิดด้วย profile `worker`) | — |
 
 เปิด API + หน้าเว็บ:
 
@@ -181,21 +182,22 @@ CONVRAIN_DATA=/path/to/CONVRAIN_OUTPUT docker compose up -d --build api web
 - `CONVRAIN_DATA` = โฟลเดอร์ output ที่มี `json/` และ `geojson/` (ค่าเริ่มต้น `../CONVRAIN_OUTPUT`)
 - ปุ่มสลับข้อมูลจริง/จำลองใช้ `CONVRAIN_REAL_DIR` (ค่าเริ่มต้น `../runs/real_nowcast`) และ `CONVRAIN_SIM_DIR` (ค่าเริ่มต้น `../runs/2025/realtime`) ทั้งสองโฟลเดอร์ต้องมีอยู่จริง
 
-เปิด worker ประมวลผลสด:
+เปิด worker + fetcher ประมวลผลสด:
 
 ```bash
 INCOMING_DIR=/path/to/HSD CONVRAIN_DATA=/path/to/CONVRAIN_OUTPUT \
-  docker compose --profile worker up -d --build worker
+  docker compose --profile worker up -d --build worker fetcher
 ```
 
-- worker **ไม่ได้ดาวน์โหลดข้อมูล** จากอินเทอร์เน็ต: เฝ้า `/incoming` ทุก 30 วินาที และประมวลผลเมื่อไฟล์ครบทุก band ของรอบนั้น
-- `/incoming` เป็น read-only จึงต้องดาวน์โหลด HSD ไว้ที่ host ก่อน:
+- `fetcher` ดาวน์โหลด HSD รอบล่าสุดทุก `fetch.interval_s` (ค่าเริ่มต้น 600 วินาที) จาก `fetch.source` ใน `config/default.yaml` ลง `/incoming` และลบไฟล์เก่ากว่า `fetch.keep_hours` (ค่าเริ่มต้น 6 ชั่วโมง)
+- worker **ไม่ได้ดาวน์โหลดเอง**: เฝ้า `/incoming` ทุก 30 วินาที และประมวลผลเมื่อไฟล์ครบทุก band ของรอบนั้น
+- ถ้าไม่ใช้ `fetcher` ให้ดาวน์โหลด HSD ไว้ที่ host เอง:
   ```bash
   python worker/download_himawari.py --scan 20261222_0230 --source s3 --out-dir /path/to/HSD
   ```
 - worker เขียนผลลง `/output` ซึ่งควรเป็นโฟลเดอร์เดียวกับ `CONVRAIN_DATA` ที่ API อ่าน
-- ดู log: `docker compose logs -f worker`
-- หยุดเฉพาะ worker: `docker compose --profile worker stop worker`
+- ดู log: `docker compose logs -f worker fetcher`
+- หยุดเฉพาะ worker/fetcher: `docker compose --profile worker stop worker fetcher`
 
 หยุดทั้งหมด:
 

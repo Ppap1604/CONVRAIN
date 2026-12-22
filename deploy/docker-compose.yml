@@ -36,3 +36,14 @@ services:
       - ${INCOMING_DIR:-../INCOMING}:/incoming:ro
       - ${CONVRAIN_DATA:-../CONVRAIN_OUTPUT}:/output
     restart: unless-stopped
+
+  # Downloads new HSD scans every fetch.interval_s (config/default.yaml) into INCOMING_DIR.
+  fetcher:
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    command: ["python", "worker/download_himawari.py", "--loop", "--out-dir", "/incoming"]
+    volumes:
+      - ${INCOMING_DIR:-../INCOMING}:/incoming
+    restart: unless-stopped

@@ -416,12 +416,16 @@
         .pathColor((d) => d.color)
         .pathStroke(1.4)
         .pathTransitionDuration(0)
-        .pointsData([])
-        .pointLat((p) => p.lat)
-        .pointLng((p) => p.lng)
-        .pointColor(() => "#DE7A5E")
-        .pointAltitude(0.02)
-        .pointRadius(0.7);
+        .htmlElementsData([])
+        .htmlLat((d) => d.lat)
+        .htmlLng((d) => d.lng)
+        .htmlAltitude(0.012)
+        .htmlTransitionDuration(0)
+        .htmlElement((d) => buildGlobeReticle(d.lat, d.lng))
+        .htmlElementVisibilityModifier((el, visible) => {
+          el.style.opacity = visible ? "1" : "0";
+          el.style.pointerEvents = visible ? "auto" : "none";
+        });
 
       const objects = (state.scanData && state.scanData.doc && state.scanData.doc.objects) || [];
       const pts = objects.filter((o) => o.geometry).map((o) => o.geometry.coordinates);
@@ -442,8 +446,30 @@
     }
   }
 
-  function applyGlobeTheme() {
-    const world = state.globe.world;
+  // Same reticle language as the 2D map, but as an interactive HTML overlay.
+  function buildGlobeReticle(lat, lon) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "globe-reticle-btn";
+    btn.title = "เปิดพยากรณ์เฉพาะจุด";
+    btn.setAttribute("aria-label", `จุดล็อกเป้า ${lat}, ${lon} เปิดพยากรณ์เฉพาะจุด`);
+    btn.innerHTML = `
+      <div class="spacex-reticle-container">
+        <div class="reticle-outer-ring"></div>
+        <div class="reticle-inner-ring"></div>
+        <div class="reticle-crosshair-h"></div>
+        <div class="reticle-crosshair-v"></div>
+        <div class="reticle-center-dot"></div>
+        <div class="reticle-risk-label">LOCK [${lat}, ${lon}]</div>
+      </div>`;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      fetchPointNowcast(lat, lon, { open: true, focus: true });
+    });
+    return btn;
+  }
+
+  function applyGlobeTheme() {    const world = state.globe.world;
     if (!world) return;
     const light = initialTheme() === "light";
     const mat = world.globeMaterial();
@@ -463,7 +489,7 @@
     const world = state.globe.world;
     if (!world) return;
     if (!data) {
-      world.polygonsData([]).pathsData([]).pointsData([]);
+      world.polygonsData([]).pathsData([]).htmlElementsData([]);
       dom.globeView.dataset.polygons = "0";
       return;
     }
@@ -518,7 +544,7 @@
     world.pathsData(state.layers.motion
       ? (data.trajectories || []).slice(0, maxCells).map((t) => ({ points: t.path, color: "rgba(201,168,124,0.9)" }))
       : []);
-    world.pointsData(state.selectedPoint ? [{ lat: state.selectedPoint.lat, lng: state.selectedPoint.lon }] : []);
+    world.htmlElementsData(state.selectedPoint ? [{ lat: state.selectedPoint.lat, lng: state.selectedPoint.lon }] : []);
     dom.globeView.dataset.polygons = String(polys.length);
   }
 
@@ -557,7 +583,7 @@
   // --------------------------------------------------------------------------
   function lockTargetReticle(lat, lon, { focusInspector = true, openPanel = true } = {}) {
     state.selectedPoint = { lat, lon };
-    if (state.globe.world) state.globe.world.pointsData([{ lat, lng: lon }]);
+    if (state.globe.world) state.globe.world.htmlElementsData([{ lat, lng: lon }]);
     dom.coordSearchInput.value = `${lat}, ${lon}`;
     dom.inspCoordVal.textContent = `LAT: ${lat} | LON: ${lon}`;
 
@@ -1452,7 +1478,11 @@
         dom.modalTotalLatency.textContent = latest.latency_s != null ? `${latest.latency_s} s` : "—";
         dom.modalActiveTracks.textContent = latest.n_objects != null ? `${latest.n_objects} เซลล์` : "—";
         dom.modalOnsetWarnings.textContent = latest.n_warnings != null ? `${latest.n_warnings} จุด` : "—";
-        dom.modalBoundaryStatus.textContent = latest.scan_time || "—";
+        const scanWhen = latest.scan_time ? new Date(latest.scan_time) : null;
+        dom.modalBoundaryStatus.textContent = scanWhen && !Number.isNaN(scanWhen.getTime())
+          ? thaiDateClock(scanWhen)
+          : (latest.scan_time || "—");
+        dom.modalBoundaryStatus.title = latest.scan_time || "";
       }
 
       dom.boundaryLogTerminal.innerHTML = "";
@@ -1467,9 +1497,11 @@
         detailKeys.forEach((k) => {
           const v = latest[k];
           if (v === "" || v == null) return;
+          const when = (k === "scan_time" || k === "generated_at" || k === "processed_at") ? new Date(v) : null;
+          const shown = when && !Number.isNaN(when.getTime()) ? displayClock(when) : v;
           const l = document.createElement("div");
           l.className = "log-line";
-          l.textContent = `${k}: ${v}`;
+          l.textContent = `${k}: ${shown}`;
           dom.boundaryLogTerminal.appendChild(l);
         });
       }

@@ -27,6 +27,13 @@ ingest:
   max_gap_min: 30           # ถ้า scan ขาดนานกว่านี้ให้ reset tracker
   static_file: null         # NetCDF ที่มี land_mask และ elevation_m บน grid เดียวกับ scan (ทางเลือก)
 
+# ---------- ดึงข้อมูล HSD อัตโนมัติ (worker/download_himawari.py --loop) ----------
+fetch:
+  interval_s: 600          # ดึงข้อมูลใหม่ทุกกี่วินาที
+  lag_min: 10              # เผื่อเวลาก่อนใช้รอบสแกนล่าสุด (ข้อมูลอาจขึ้นช้า; มี retry 3 รอบ)
+  keep_hours: 6            # ลบไฟล์ HSD เก่ากว่านี้ (0 = ไม่ลบ) กันดิสก์เต็ม
+  source: s3               # s3 | jaxa | auto
+
 # ---------- ขั้น 1: Detection (หัวข้อ 4) ----------
 detect:
   thresholds_k: [273.0, 253.0, 235.0, 220.0]   # threshold ซ้อน (อุ่น → เย็น) ตัวแรกคือ T1

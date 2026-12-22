@@ -29,6 +29,9 @@ from pathlib import Path
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from convrain.config import load_config  # noqa: E402
+
 # อินฟราเรด (ใช้ตลอด 24 ชม.) + ช่องแสง (กลางวัน: แผนที่ฝนโหมดกลางวัน, ตัวแปรสี / การดูดกลืน 2.3 µm)
 DEFAULT_BANDS = ["B07", "B08", "B10", "B11", "B12", "B13", "B14", "B15", "B16", "B01", "B02", "B03", "B04", "B05", "B06"]
 RES = {"B01": "R10", "B02": "R10", "B03": "R05", "B04": "R10"}       # ความละเอียดในชื่อไฟล์ HSD (ช่องอื่น R20 = 2 km)
@@ -181,23 +184,124 @@ def generate_scan_times(date_str: str, start_time: str, end_time: str, step_min:
     return scans
 
 
+def fetch_scan(t: datetime, bands: list[str], segments: list[str], out_dir: Path,
+               workers: int, source: str, user: str | None = None,
+               pwd: str | None = None) -> list[Path]:
+    """ดึง HSD ของ 1 รอบสแกน: S3 ก่อน แล้ว fallback JAXA ตาม source"""
+    files: list[Path] = []
+    if source in ("auto", "s3"):
+        files = download_scan_s3(t, bands, segments, out_dir, workers=workers)
+
+    # Fallback to JAXA FTP if S3 failed or mode is jaxa
+    if not files and source in ("auto", "jaxa"):
+        if not user or not pwd:
+            user, pwd = load_env_credentials()
+        if user and pwd:
+            print("กำลังดาวน์โหลดผ่าน JAXA P-Tree FTP (fallback)...")
+            j_down = JaxaDownloader(user, pwd)
+            j_down.connect()
+            try:
+                remote_dir = f"/jma/hsd/{t:%Y%m}/{t:%d}/{t:%H}"
+                stamp = f"{t:%Y%m%d_%H%M}"
+                scan_out_dir = out_dir / f"{t:%Y%m%d}"
+                for b in bands:
+                    for s in segments:
+                        fname = hsd_name(stamp, b, s)
+                        p = j_down.download_file(remote_dir, fname, scan_out_dir)
+                        if p:
+                            files.append(p)
+            finally:
+                j_down.close()
+    return files
+
+
+def prune_hsd(out_dir: Path, keep_hours: float) -> None:
+    """ลบไฟล์ HSD เก่าเพื่อไม่ให้ดิสก์เต็ม (worker ประมวลผลภายในไม่กี่นาที)"""
+    if not keep_hours or keep_hours <= 0:
+        return
+    cutoff = time.time() - keep_hours * 3600
+    for p in out_dir.rglob("HS_*.DAT*"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def scan_complete(t: datetime, bands: list[str], segments: list[str], out_dir: Path) -> bool:
+    """ครบทุก band/segment ของรอบนี้แล้วหรือยัง"""
+    d = out_dir / f"{t:%Y%m%d}"
+    stamp = f"{t:%Y%m%d_%H%M}"
+    return all((d / hsd_name(stamp, b, s)).exists() for b in bands for s in segments)
+
+
+def run_loop(interval_s: int, lag_min: int, source: str, bands: list[str],
+             segments: list[str], out_dir: Path, workers: int, keep_hours: float = 0,
+             user: str | None = None, pwd: str | None = None) -> None:
+    """ดึงข้อมูลต่อเนื่อง; interval มาจาก fetch.interval_s ใน config"""
+    print(f"=== โหมดต่อเนื่อง: ทุก {interval_s} วินาที (lag {lag_min} นาที, source {source}) ===")
+    retry_cycles = 3  # เติมไฟล์ที่ S3 ยังขึ้นไม่ครบของรอบล่าสุด 3 รอบ
+    try:
+        while True:
+            now = datetime.now(timezone.utc)
+            latest = now.replace(second=0, microsecond=0)
+            latest -= timedelta(minutes=latest.minute % 10 + lag_min)
+            for k in range(retry_cycles):
+                t = latest - timedelta(minutes=10 * k)
+                if scan_complete(t, bands, segments, out_dir):
+                    continue
+                print(f"[{now:%Y-%m-%d %H:%M:%S} UTC] ดึงรอบสแกน {t:%Y-%m-%d %H:%M} UTC")
+                try:
+                    fetch_scan(t, bands, segments, out_dir, workers, source, user, pwd)
+                    prune_hsd(out_dir, keep_hours)
+                except Exception as exc:  # one failed cycle must not stop the loop
+                    print(f"  ดึงข้อมูลล้มเหลว: {exc}")
+            time.sleep(interval_s)
+    except KeyboardInterrupt:
+        print("\nหยุดโหมดต่อเนื่อง")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="ดาวน์โหลด Himawari HSD ความเร็วสูงสำหรับ convrain")
     parser.add_argument("--scan", help="รอบสแกนเดี่ยว YYYYMMDD_HHMM (เช่น 20260928_0700)")
     parser.add_argument("--date", help="วันที่ YYYYMMDD (เช่น 20260928)")
     parser.add_argument("--start-time", default="0600", help="เวลาเริ่มต้น HHMM UTC (default: 0600)")
     parser.add_argument("--end-time", default="0800", help="เวลาสิ้นสุด HHMM UTC (default: 0800)")
-    parser.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="ช่องคลื่นที่ต้องการ")
+    parser.add_argument("--bands", help="ช่องคลื่นที่ต้องการ (default: satellite.bands ตอน --loop, มิฉะนั้นทุกช่อง)")
     parser.add_argument("--segments", default=",".join(DEFAULT_SEGMENTS),
-                        help="Segment เช่น S04,S05,S06 หรือ all (default: S04,S05,S06 ครอบคลุมไทย)")
+                        help="Segment เช่น S04,S05,S06 (default: S04,S05,S06 ครอบคลุมไทย)")
     parser.add_argument("--source", choices=["auto", "s3", "jaxa"], default="auto",
                         help="แหล่งข้อมูล: auto (S3 ก่อน ถ้าไม่พบสลับ JAXA), s3, jaxa")
     parser.add_argument("--workers", type=int, default=8, help="จำนวนดาวน์โหลดคู่ขนาน (default: 8)")
     parser.add_argument("--out-dir", default="data/raw_hsd", help="โฟลเดอร์เก็บไฟล์ (default: data/raw_hsd)")
     parser.add_argument("--user", help="Username JAXA P-Tree (optional)")
     parser.add_argument("--password", help="Password JAXA P-Tree (optional)")
+    parser.add_argument("--config", help="ไฟล์ config สำหรับค่า fetch.* (ค่าเริ่มต้น config/default.yaml)")
+    parser.add_argument("--loop", action="store_true", help="ดึงข้อมูลใหม่ต่อเนื่องตาม fetch.interval_s")
+    parser.add_argument("--interval", type=int, help="วินาทีระหว่างรอบ (ทับ fetch.interval_s)")
+    parser.add_argument("--lag-min", type=int, help="เผื่อข้อมูลล่าช้ากี่นาที (ทับ fetch.lag_min)")
 
     args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    if args.bands:
+        band_text = args.bands
+    elif args.loop:
+        band_text = ",".join(cfg.get("satellite", {}).get("bands") or DEFAULT_BANDS)
+    else:
+        band_text = ",".join(DEFAULT_BANDS)
+    bands = [b.strip() for b in band_text.split(",") if b.strip()]
+    segments = [s.strip() for s in args.segments.split(",") if s.strip()]
+    out_dir = Path(args.out_dir)
+
+    if args.loop:
+        fetch_cfg = cfg.get("fetch", {}) or {}
+        interval = args.interval if args.interval is not None else int(fetch_cfg.get("interval_s", 600))
+        lag = args.lag_min if args.lag_min is not None else int(fetch_cfg.get("lag_min", 10))
+        source = fetch_cfg.get("source", "auto") if args.source == "auto" else args.source
+        run_loop(interval, lag, source, bands, segments, out_dir, args.workers,
+                 float(fetch_cfg.get("keep_hours", 0)), args.user, args.password)
+        return
 
     # รอบสแกน
     if args.scan:
@@ -208,42 +312,13 @@ def main() -> None:
         yesterday = datetime.now(timezone.utc) - timedelta(days=1)
         scans = [yesterday.replace(hour=7, minute=0, second=0, microsecond=0)]
 
-    bands = [b.strip() for b in args.bands.split(",") if b.strip()]
-    segments = [s.strip() for s in args.segments.split(",") if s.strip()]
-    out_dir = Path(args.out_dir)
-
     print(f"=== เริ่มการดาวน์โหลดดาวเทียม Himawari ({len(scans)} สแกน, {args.workers} threads, โหมด: {args.source}) ===")
     total_downloaded = 0
     t_start = time.time()
 
     for t in scans:
-        files = []
-        if args.source in ("auto", "s3"):
-            files = download_scan_s3(t, bands, segments, out_dir, workers=args.workers)
-
-        # Fallback to JAXA FTP if S3 failed or mode is jaxa
-        if not files and args.source in ("auto", "jaxa"):
-            user, pwd = args.user, args.password
-            if not user or not pwd:
-                user, pwd = load_env_credentials()
-            if user and pwd:
-                print(f"กำลังดาวน์โหลดผ่าน JAXA P-Tree FTP (fallback)...")
-                j_down = JaxaDownloader(user, pwd)
-                j_down.connect()
-                try:
-                    remote_dir = f"/jma/hsd/{t:%Y%m}/{t:%d}/{t:%H}"
-                    stamp = f"{t:%Y%m%d_%H%M}"
-                    scan_out_dir = out_dir / f"{t:%Y%m%d}"
-                    for b in bands:
-                        for s in segments:
-                            fname = hsd_name(stamp, b, s)
-                            p = j_down.download_file(remote_dir, fname, scan_out_dir)
-                            if p:
-                                files.append(p)
-                finally:
-                    j_down.close()
-
-        total_downloaded += len(files)
+        total_downloaded += len(fetch_scan(t, bands, segments, out_dir, args.workers,
+                                           args.source, args.user, args.password))
 
     total_time = time.time() - t_start
     print(f"\n================ สรุปผลการดาวน์โหลด ================")

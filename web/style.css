@@ -852,6 +852,23 @@ button:disabled {
   cursor: pointer;
 }
 
+.globe-reticle-btn {
+  width: 90px;
+  height: 90px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 0.2s;
+}
+
+.globe-reticle-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
 /* --------------------------------------------------------------------------
    Point forecast inspector
    -------------------------------------------------------------------------- */
@@ -1489,7 +1506,9 @@ button:disabled {
 .summary-value {
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 
 .summary-value[data-tone="warn"] { color: var(--watch); }
