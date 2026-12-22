@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "convrain"
+version = "0.1.0"
+description = "Convective rain nowcasting from Himawari satellite imagery"
+requires-python = ">=3.10"
+# Runtime dependencies are pinned per service:
+#   requirements.txt       worker / research environment
+#   api/requirements.txt   API image only
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["convrain*"]
+
+[tool.setuptools.package-data]
+convrain = ["scope/constants/*.json"]

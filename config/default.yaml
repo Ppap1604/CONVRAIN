@@ -77,7 +77,7 @@ timing:
   rainmap_product: true     # เขียนแผนที่ฝนตอนนี้ (กริดทั้งภาพ + บริเวณฝนบนพื้น) ทุก scan
   outlook: true             # คำเตือน 3 ระดับ + เวลาฝนเริ่ม / หยุดพร้อมความมั่นใจ ของทุกจุดใน points_file
   rainmap_file: null        # JSON แผนที่ฝนที่ปรับเทียบเอง (null = ชุดตาม constants)
-  outlook_file: null        # JSON คำเตือน / เวลาพร้อมความมั่นใจ ที่ปรับเทียบเอง (scripts/calibrate_outlook.py)
+  outlook_file: null        # JSON คำเตือน / เวลาพร้อมความมั่นใจ ที่ปรับเทียบเอง (research/calibrate_outlook.py)
   footprint_k: 238.0        # รอยเมฆพาความร้อน = พิกเซลของวัตถุที่ B13 < ค่านี้
   core_k: 235.0             # แกนลึก (ระดับ deep convection ของเขตร้อน = detect.thresholds_k ตัวที่ 3)
   core_min_px: 4            # นาฬิกา t0 เริ่มเมื่อแกนมี ≥ จำนวนพิกเซลนี้ (= detect.min_area_px)
@@ -87,7 +87,7 @@ timing:
   d2_max: 16.0              # ทายให้จุดที่อยู่ภายใน 4σ ของวงรีแกน (d² < 16)
   warn_threshold: 0.5       # P(ฝนเริ่มภายใน 30 นาที) ที่ออกคำเตือน
   points_file: null         # CSV (key, lat, lon) ของจุดที่ต้องการผลรายจุด; null = รายวัตถุอย่างเดียว
-  params_file: null         # JSON ค่าคงที่จาก scripts/calibrate_timing.py; null = ค่าที่ติดมากับโค้ด
+  params_file: null         # JSON ค่าคงที่จาก research/calibrate_timing.py; null = ค่าที่ติดมากับโค้ด
   rainmap_satellite: true   # แผนที่ฝนตอนนี้อีกชุด ปรับเทียบด้วยเรดาร์บนดาวเทียม GPM DPR (มีค่าคงที่เฉพาะ thailand)
   levels: true              # ระดับความแรงฝน 24 / 33 / 41 dBZ + เวลาที่แต่ละระดับจะถึงจุด (GPM DPR, เฉพาะ thailand)
   cloudlife: true           # อนาคตของเมฆที่ติดตาม: ชีวิตที่เหลือ / การขยายตัว / การเย็นลงของยอดเมฆ

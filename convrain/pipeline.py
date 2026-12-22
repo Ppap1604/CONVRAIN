@@ -60,7 +60,7 @@ class ConvRainPipeline:
                  collect_lut_pairs: bool = False, collect_timing_rows: bool = False):
         """
         timing              : ส่วนทำนายเวลา (ไม่ใส่ = สร้างจาก cfg["timing"] พร้อมค่าคงที่ที่ติดมากับโค้ด)
-        collect_timing_rows : เก็บแถวรายจุด (ตัวแปรครบ) ไว้ปรับเทียบ (scripts/calibrate_timing.py)
+        collect_timing_rows : เก็บแถวรายจุด (ตัวแปรครบ) ไว้ปรับเทียบ (research/calibrate_timing.py)
         """
         self.cfg = cfg
         self.timing = timing or ScopeTiming(cfg, collect_rows=collect_timing_rows)

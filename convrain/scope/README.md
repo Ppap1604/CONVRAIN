@@ -301,10 +301,10 @@ MAE (นาที) ของนาฬิกา Weibull บนวันที่�
 
 ```bash
 # เวลาฝนของเมฆที่ติดตาม
-python scripts/replay_npz.py --npz <ภาพ>.npz --config <ภูมิภาค>.yaml --points gauges.csv --out runs/cal --collect-timing-rows --no-json
-python scripts/calibrate_timing.py --rows runs/cal/timing_rows.parquet --rain rain_points.csv --out models/my   # เรดาร์: --wet-dbz
+python worker/replay_npz.py --npz <ภาพ>.npz --config <ภูมิภาค>.yaml --points gauges.csv --out runs/cal --collect-timing-rows --no-json
+python research/calibrate_timing.py --rows runs/cal/timing_rows.parquet --rain rain_points.csv --out models/my   # เรดาร์: --wet-dbz
 # คำเตือน + เวลาพร้อมความมั่นใจ
-python scripts/calibrate_outlook.py --npz <ภาพ>*.npz --config <ภูมิภาค>.yaml --points gauges.csv --rain rain_points.csv --out models/my
+python research/calibrate_outlook.py --npz <ภาพ>*.npz --config <ภูมิภาค>.yaml --points gauges.csv --rain rain_points.csv --out models/my
 # ใช้ค่าใหม่: ทุกสคริปต์รับ --models-dir models/my
 ```
 

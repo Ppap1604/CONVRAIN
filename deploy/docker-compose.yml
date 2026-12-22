@@ -1,0 +1,38 @@
+name: convrain
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    command: ["python", "api/main.py", "--host", "0.0.0.0", "--port", "8000", "--data-dir", "/data"]
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${CONVRAIN_DATA:-../CONVRAIN_OUTPUT}:/data:ro
+      # Dataset switcher targets (relative paths the loader checks inside /app)
+      - ${CONVRAIN_REAL_DIR:-../runs/real_nowcast}:/app/runs/real_nowcast:ro
+      - ${CONVRAIN_SIM_DIR:-../runs/2025/realtime}:/app/runs/2025/realtime:ro
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: nginx/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # Needs INCOMING HSD files and a writable output dir; enable with: docker compose --profile worker up
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    command: ["python", "worker/run_realtime.py", "--watch-dir", "/incoming", "--out", "/output", "--config", "config/thailand_phs.yaml"]
+    volumes:
+      - ${INCOMING_DIR:-../INCOMING}:/incoming:ro
+      - ${CONVRAIN_DATA:-../CONVRAIN_OUTPUT}:/output
+    restart: unless-stopped

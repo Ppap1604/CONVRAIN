@@ -100,7 +100,7 @@ python -m pytest -q tests
 ### 4.1 ลองกับข้อมูลจำลอง (ไม่ต้องมีข้อมูลจริง)
 
 ```bash
-python scripts/demo_synthetic.py --days 3 --out outputs/demo   # ค่าเริ่มต้น 12 วัน ถ้าอยากเร็วขึ้นใช้ --days 3
+python research/demo_synthetic.py --days 3 --out outputs/demo   # ค่าเริ่มต้น 12 วัน ถ้าอยากเร็วขึ้นใช้ --days 3
 ```
 
 ใช้ตรวจว่าทุกขั้นทำงานร่วมกันได้ (ตัวเลขความแม่นยำจากข้อมูลจำลองไม่ได้บอกความแม่นยำจริง)
@@ -108,8 +108,8 @@ python scripts/demo_synthetic.py --days 3 --out outputs/demo   # ค่าเร
 ผลของ demo อยู่ที่ `outputs/demo/realtime/` ใน структуре `json/`, `geojson/`, `timeseries/`, `points/` เปิดหน้าเว็บด้วยข้อมูลจำลองได้ทันที:
 
 ```bash
-python run_web.py --data-dir outputs/demo/realtime      # เปิด http://localhost:8500
-python run_web.py --port 8000 --data-dir outputs/demo/realtime   # หรือเปลี่ยนพอร์ต
+python api/main.py --data-dir outputs/demo/realtime      # เปิด http://localhost:8500
+python api/main.py --port 8000 --data-dir outputs/demo/realtime   # หรือเปลี่ยนพอร์ต
 ```
 
 - ปุ่มสลับชุดข้อมูล (ข้อมูลจริง / ข้อมูลจำลอง) ในแผงเลเยอร์จะสลับได้เมื่อมีโฟลเดอร์ `runs/real_nowcast` และ `runs/2025/realtime` อยู่จริง
@@ -120,9 +120,9 @@ python run_web.py --port 8000 --data-dir outputs/demo/realtime   # หรือ�
 
 ```bash
 # จุดที่สนใจ: CSV คอลัมน์ key, lat, lon (ในตัวอย่างนี้สร้างจุดทุก ~8 km ในรัศมีเรดาร์พิษณุโลก)
-python scripts/ground_to_points.py radar --npz data/Thai/ground/radar_phs/decoded/radar_20261005.npz --step 4 --out runs/th_ground
+python worker/ground_to_points.py radar --npz data/Thai/ground/radar_phs/decoded/radar_20261005.npz --step 4 --out runs/th_ground
 
-python scripts/replay_npz.py --npz data/Thai/satellite/th_20261005.npz --config config/thailand_phs.yaml \
+python worker/replay_npz.py --npz data/Thai/satellite/th_20261005.npz --config config/thailand_phs.yaml \
     --points runs/th_ground/points.csv --out runs/th_20261005
 ```
 
@@ -131,22 +131,79 @@ python scripts/replay_npz.py --npz data/Thai/satellite/th_20261005.npz --config 
 ### 4.3 ญี่ปุ่น (มีช่องกลางวัน → แผนที่ฝนโหมดกลางวัน)
 
 ```bash
-python scripts/ground_to_points.py amedas --dir data/Japan/ground/amedas_10min/20230726 \
+python worker/ground_to_points.py amedas --dir data/Japan/ground/amedas_10min/20230726 \
     --stations data/Japan/ground/amedas_10min/stations.csv --out runs/jp_ground
-python scripts/replay_npz.py --npz data/Japan/satellite/jp_20230726.npz --config config/japan.yaml \
+python worker/replay_npz.py --npz data/Japan/satellite/jp_20230726.npz --config config/japan.yaml \
     --points runs/jp_ground/points.csv --out runs/jp_20230726
 ```
 
 ### 4.4 ใช้งานจริง (ไฟล์ HSD ใหม่ทุก 10 นาที)
 
 ```bash
-python scripts/download_himawari.py ...                 # หรือระบบรับข้อมูลของคุณเอง วางไฟล์ HSD ลงโฟลเดอร์
-python scripts/run_realtime.py --watch-dir INCOMING --out nowcast --config config/thailand_phs.yaml --points points.csv
-python run_web.py --port 8000                           # เว็บไซต์แสดงผล + ระบุพิกัดเพื่อดูเวลาฝน
+python worker/download_himawari.py ...                 # หรือระบบรับข้อมูลของคุณเอง วางไฟล์ HSD ลงโฟลเดอร์
+python worker/run_realtime.py --watch-dir INCOMING --out nowcast --config config/thailand_phs.yaml --points points.csv
+python api/main.py --port 8000                           # เว็บไซต์แสดงผล + ระบุพิกัดเพื่อดูเวลาฝน
 ```
 
 `run_realtime.py` เฝ้าโฟลเดอร์ ประมวลผลภาพใหม่ทันทีที่ไฟล์ครบ บันทึก state ไว้ restart ได้ และเขียน `monitor.csv`
 ทดลองกับไฟล์ HSD ตัวอย่าง: `--watch-dir data/Thai/satellite/hsd_raw --once --keep-days 0`
+
+### 4.5 รันเว็บและการ deploy
+
+**รันในเครื่อง (ไม่ใช้ Docker)**
+
+```bash
+python api/main.py --data-dir CONVRAIN_OUTPUT              # http://localhost:8500
+python api/main.py --port 8000 --data-dir CONVRAIN_OUTPUT
+```
+
+`api/main.py` เสิร์ฟทั้ง API (`/api/...`) และหน้าเว็บจาก `web/` (`/static/...`)
+
+**Docker (API + nginx + worker)**
+
+ต้องมี Docker และ Docker Compose:
+
+| Service | หน้าที่ | พอร์ต |
+|---|---|---|
+| `api` | FastAPI อ่าน `CONVRAIN_DATA` แล้วเสิร์ฟ `/api/*` | 8000 |
+| `web` | nginx เสิร์ฟหน้าเว็บจาก `web/` และ proxy `/api` ไปที่ api | 8080 |
+| `worker` | ประมวลผล HSD ใหม่จาก `/incoming` แล้วเขียน `/output` (เปิดด้วย profile `worker`) | — |
+
+เปิด API + หน้าเว็บ:
+
+```bash
+cd deploy
+CONVRAIN_DATA=/path/to/CONVRAIN_OUTPUT docker compose up -d --build api web
+```
+
+- หน้าเว็บ: http://localhost:8080
+- API ตรง: http://localhost:8000 (เช่น `/api/scans`, `/docs`)
+- `CONVRAIN_DATA` = โฟลเดอร์ output ที่มี `json/` และ `geojson/` (ค่าเริ่มต้น `../CONVRAIN_OUTPUT`)
+- ปุ่มสลับข้อมูลจริง/จำลองใช้ `CONVRAIN_REAL_DIR` (ค่าเริ่มต้น `../runs/real_nowcast`) และ `CONVRAIN_SIM_DIR` (ค่าเริ่มต้น `../runs/2025/realtime`) ทั้งสองโฟลเดอร์ต้องมีอยู่จริง
+
+เปิด worker ประมวลผลสด:
+
+```bash
+INCOMING_DIR=/path/to/HSD CONVRAIN_DATA=/path/to/CONVRAIN_OUTPUT \
+  docker compose --profile worker up -d --build worker
+```
+
+- worker **ไม่ได้ดาวน์โหลดข้อมูล** จากอินเทอร์เน็ต: เฝ้า `/incoming` ทุก 30 วินาที และประมวลผลเมื่อไฟล์ครบทุก band ของรอบนั้น
+- `/incoming` เป็น read-only จึงต้องดาวน์โหลด HSD ไว้ที่ host ก่อน:
+  ```bash
+  python worker/download_himawari.py --scan 20261222_0230 --source s3 --out-dir /path/to/HSD
+  ```
+- worker เขียนผลลง `/output` ซึ่งควรเป็นโฟลเดอร์เดียวกับ `CONVRAIN_DATA` ที่ API อ่าน
+- ดู log: `docker compose logs -f worker`
+- หยุดเฉพาะ worker: `docker compose --profile worker stop worker`
+
+หยุดทั้งหมด:
+
+```bash
+docker compose down
+```
+
+> ควรใส่ `CONVRAIN_DATA`, `INCOMING_DIR` ทุกครั้ง (หรือสร้าง `deploy/.env`) เพราะถ้ารัน `docker compose up` โดยไม่ใส่ค่า compose จะ recreate `api` ให้ไปอ่าน `../CONVRAIN_OUTPUT` ที่ว่างอยู่แทนข้อมูลเดิม
 
 ---
 
@@ -288,15 +345,15 @@ data/
 
 รูปแบบไฟล์ภาพ (`*.npz`): `Bnn` (เวลา, y, x) อุณหภูมิสว่าง K, `R_B04` / `R_B05` ค่าสะท้อน 0–1 (ถ้ามี), `lat` (y), `lon` (x),
 `SAZ` (y, x) มุมเซนิธดาวเทียม, `time_vals` (เวลา, UTC) — ถอดจากไฟล์ HSD แล้วตัดเฉพาะโดเมน ไม่ผ่านการประมวลผลอื่น
-เรดาร์ไทย: `dbz` (NaN = นอกพื้นที่วัด, 0 = วัดได้แต่ไม่มีฝน), `valid`; ถอดจากภาพด้วย `scripts/decode_tmd_radar.py`
+เรดาร์ไทย: `dbz` (NaN = นอกพื้นที่วัด, 0 = วัดได้แต่ไม่มีฝน), `valid`; ถอดจากภาพด้วย `worker/decode_tmd_radar.py`
 (ภาพของสถานีพิษณุโลกสถานีเดียว รัศมี 240 km) — เกณฑ์ "ฝนตก" ที่ใช้ปรับเทียบกำหนดเป็น dBZ (≥ 10.4 dBZ = เรดาร์เห็นฝน; 30 dBZ ≈ 2.7 มม./ชม.)
 เมื่อต้องแปลงเป็นอัตราฝนใช้ Marshall–Palmer Z = 200 R^1.6 เหมือนผลิตภัณฑ์เรดาร์ของกรมอุตุนิยมวิทยา
 
 ```bash
 # ถอดภาพเรดาร์วันอื่นเอง / มาตรวัดฝนไทยเป็นจุด
-python scripts/decode_tmd_radar.py --jpg-dir data/Thai/ground/radar_phs/raw_jpeg/20261005 \
+python worker/decode_tmd_radar.py --jpg-dir data/Thai/ground/radar_phs/raw_jpeg/20261005 \
     --palette data/Thai/ground/radar_phs/raw_jpeg/PHS_palette.json --out runs/radar_decoded
-python scripts/ground_to_points.py thaiwater --csv data/Thai/ground/gauges_thaiwater/gauges_hourly_202609_202610.csv.gz --out runs/th_gauges
+python worker/ground_to_points.py thaiwater --csv data/Thai/ground/gauges_thaiwater/gauges_hourly_202609_202610.csv.gz --out runs/th_gauges
 ```
 
 ---
@@ -308,17 +365,17 @@ python scripts/ground_to_points.py thaiwater --csv data/Thai/ground/gauges_thaiw
 
 ```bash
 # 1) จุดที่มีข้อมูลฝน + ตารางฝน (key, time และ rain_mm_10min หรือ dbz)
-python scripts/ground_to_points.py radar --npz radar_*.npz --step 8 --out runs/ground
+python worker/ground_to_points.py radar --npz radar_*.npz --step 8 --out runs/ground
 # 2) คำเตือน + เวลาพร้อมความมั่นใจ (แบ่งวันเป็นกลุ่ม: ฟิตบนกลุ่มอื่น ตรวจบนกลุ่มที่เว้นไว้ → รายงาน outlook_eval.json)
-python scripts/calibrate_outlook.py --npz <ภาพ>*.npz --config my_region.yaml \
+python research/calibrate_outlook.py --npz <ภาพ>*.npz --config my_region.yaml \
     --points runs/ground/points.csv --rain runs/ground/rain_points.csv --wet-dbz 10.4 --out models/my
 # 3) เวลาฝนของเมฆที่ติดตาม
-python scripts/replay_npz.py --npz <ภาพ>*.npz --config my_region.yaml --points runs/ground/points.csv \
+python worker/replay_npz.py --npz <ภาพ>*.npz --config my_region.yaml --points runs/ground/points.csv \
     --out runs/cal --collect-timing-rows --no-json
-python scripts/calibrate_timing.py --rows runs/cal/timing_rows.parquet --rain runs/ground/rain_points.csv --wet-dbz 10.4 --out models/my
-python scripts/evaluate_timing.py  --rows runs/cal/timing_rows.parquet --rain runs/ground/rain_points.csv --wet-dbz 10.4 --out reports/my
+python research/calibrate_timing.py --rows runs/cal/timing_rows.parquet --rain runs/ground/rain_points.csv --wet-dbz 10.4 --out models/my
+python research/evaluate_timing.py  --rows runs/cal/timing_rows.parquet --rain runs/ground/rain_points.csv --wet-dbz 10.4 --out reports/my
 # 4) ใช้ค่าใหม่
-python scripts/run_realtime.py --watch-dir INCOMING --out nowcast --config my_region.yaml --models-dir models/my --points points.csv
+python worker/run_realtime.py --watch-dir INCOMING --out nowcast --config my_region.yaml --models-dir models/my --points points.csv
 ```
 
 แนะนำอย่างน้อย ~20 วันที่มีฝนฟ้าคะนอง (ยิ่งหลายวันยิ่งดี เพราะวันต่างกันมากกว่าจุดในวันเดียวกัน)
@@ -361,8 +418,13 @@ convrain/
 │   ├── labels.py, evaluate.py, experiment.py   ตรวจผลด้วยเรดาร์ / คะแนน / replay ย้อนหลัง (offline)
 │   ├── pipeline.py    รวมทุกขั้นเป็น step() ต่อภาพ
 │   └── synthetic.py   ข้อมูลจำลองสำหรับทดสอบ
-├── scripts/           คำสั่งใช้งาน (replay, run_realtime, calibrate_*, evaluate_*, decode_tmd_radar, …)
-├── web/, run_web.py   เว็บไซต์แสดงผล
+├── api/               FastAPI backend (app.py, data_loader.py, point_nowcast.py, main.py)
+├── web/               หน้าเว็บ static (index.html, style.css, app.js, vendor/leaflet)
+├── nginx/             Dockerfile + nginx.conf สำหรับเสิร์ฟหน้าเว็บและ proxy /api
+├── worker/            คำสั่งใช้งานจริง (replay, run_realtime, preprocess_ahi, download_*, decode_tmd_radar, …)
+├── research/          ปรับเทียบ/ประเมินผล/ทดลอง (calibrate_*, evaluate_*, train, demo_synthetic, plot_tracks, …)
+├── deploy/            docker-compose.yml, start_server.bat
+├── docs/              เอกสาร (Whitepaper PDF)
 ├── data/              ข้อมูลตัวอย่าง (ข้อ 8)
 └── tests/             unit test
 ```

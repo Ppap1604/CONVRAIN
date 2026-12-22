@@ -1,0 +1,17 @@
+.git
+.venv
+graphify-out
+__pycache__
+*.pyc
+.env
+data
+runs
+outputs
+nowcast
+INCOMING
+CONVRAIN_OUTPUT
+CONVRAIN_Outputs*
+archive
+docs
+research
+tests
