@@ -166,7 +166,7 @@ python api/main.py --port 8000 --data-dir CONVRAIN_OUTPUT
 | Service | หน้าที่ | พอร์ต |
 |---|---|---|
 | `api` | FastAPI อ่าน `CONVRAIN_DATA` แล้วเสิร์ฟ `/api/*` | 8000 |
-| `web` | nginx เสิร์ฟหน้าเว็บจาก `web/` และ proxy `/api` ไปที่ api | 8080 |
+| `web` | nginx เสิร์ฟหน้าเว็บจาก `web/` และ proxy `/api` ไปที่ api (ทางเข้าหลักทางเดียว) | 8081 |
 | `worker` | ประมวลผล HSD ใหม่จาก `/incoming` แล้วเขียน `/output` (เปิดด้วย profile `worker`) | — |
 | `fetcher` | ดาวน์โหลด HSD รอบล่าสุดทุก `fetch.interval_s` ลง `/incoming` (เปิดด้วย profile `worker`) | — |
 
@@ -177,8 +177,9 @@ cd deploy
 CONVRAIN_DATA=/path/to/CONVRAIN_OUTPUT docker compose up -d --build api web
 ```
 
-- หน้าเว็บ: http://localhost:8080
-- API ตรง: http://localhost:8000 (เช่น `/api/scans`, `/docs`)
+- หน้าเว็บ: http://127.0.0.1:8081
+- API ผ่าน proxy: http://127.0.0.1:8081/api/scans · docs: http://127.0.0.1:8081/docs
+- container `api` ไม่เปิดพอร์ตออกภายนอก (เข้าถึงได้ผ่าน proxy เท่านั้น)
 - `CONVRAIN_DATA` = โฟลเดอร์ output ที่มี `json/` และ `geojson/` (ค่าเริ่มต้น `../CONVRAIN_OUTPUT`)
 - ปุ่มสลับข้อมูลจริง/จำลองใช้ `CONVRAIN_REAL_DIR` (ค่าเริ่มต้น `../runs/real_nowcast`) และ `CONVRAIN_SIM_DIR` (ค่าเริ่มต้น `../runs/2025/realtime`) ทั้งสองโฟลเดอร์ต้องมีอยู่จริง
 
@@ -422,7 +423,7 @@ convrain/
 │   └── synthetic.py   ข้อมูลจำลองสำหรับทดสอบ
 ├── api/               FastAPI backend (app.py, data_loader.py, point_nowcast.py, main.py)
 ├── web/               หน้าเว็บ static (index.html, style.css, app.js, vendor/leaflet)
-├── nginx/             Dockerfile + nginx.conf สำหรับเสิร์ฟหน้าเว็บและ proxy /api
+├── proxy/             http-default.conf สำหรับ nginx (เสิร์ฟหน้าเว็บ + proxy /api)
 ├── worker/            คำสั่งใช้งานจริง (replay, run_realtime, preprocess_ahi, download_*, decode_tmd_radar, …)
 ├── research/          ปรับเทียบ/ประเมินผล/ทดลอง (calibrate_*, evaluate_*, train, demo_synthetic, plot_tracks, …)
 ├── deploy/            docker-compose.yml, start_server.bat
