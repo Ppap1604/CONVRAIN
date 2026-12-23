@@ -5,8 +5,8 @@ import pickle
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
-# Add scripts to path so we can import run_realtime
-sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+# Add worker to path so we can import run_realtime
+sys.path.insert(0, str(Path(__file__).parent.parent / "worker"))
 import run_realtime
 
 def test_cleanup_old_files(tmp_path):

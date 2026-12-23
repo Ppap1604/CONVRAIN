@@ -1,0 +1,49 @@
+name: convrain
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    command: ["python", "api/main.py", "--host", "0.0.0.0", "--port", "8000", "--data-dir", "/data"]
+    # No published port: reachable only through the proxy.
+    volumes:
+      - ${CONVRAIN_DATA:-../CONVRAIN_OUTPUT}:/data:ro
+      # Dataset switcher targets (relative paths the loader checks inside /app)
+      - ${CONVRAIN_REAL_DIR:-../runs/real_nowcast}:/app/runs/real_nowcast:ro
+      - ${CONVRAIN_SIM_DIR:-../runs/2025/realtime}:/app/runs/2025/realtime:ro
+    restart: unless-stopped
+
+  web:
+    image: nginx:1.30-alpine
+    volumes:
+      - ../proxy/http-default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../web:/usr/share/nginx/html:ro
+    ports:
+      - "127.0.0.1:8081:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # Needs INCOMING HSD files and a writable output dir; enable with: docker compose --profile worker up
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    command: ["python", "worker/run_realtime.py", "--watch-dir", "/incoming", "--out", "/output", "--config", "config/thailand_phs.yaml"]
+    volumes:
+      - ${INCOMING_DIR:-../INCOMING}:/incoming:ro
+      - ${CONVRAIN_DATA:-../CONVRAIN_OUTPUT}:/output
+    restart: unless-stopped
+
+  # Downloads new HSD scans every fetch.interval_s (config/default.yaml) into INCOMING_DIR.
+  fetcher:
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    command: ["python", "worker/download_himawari.py", "--loop", "--out-dir", "/incoming"]
+    volumes:
+      - ${INCOMING_DIR:-../INCOMING}:/incoming
+    restart: unless-stopped

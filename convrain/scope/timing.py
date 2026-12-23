@@ -117,7 +117,7 @@ class ScopeTiming:
         self.cloudlife = self._optional("cloudlife", lambda: CloudLife.from_constants(
             self.tc.get("cloudlife_file") or self.region, self.tc))
         self.collect_rows = collect_rows
-        self.rows_log: list[pd.DataFrame] = []           # แถวรายจุด (ตัวแปรครบ) สำหรับ scripts/calibrate_timing.py
+        self.rows_log: list[pd.DataFrame] = []           # แถวรายจุด (ตัวแปรครบ) สำหรับ research/calibrate_timing.py
 
     def _optional(self, flag: str, make):
         if not self.tc.get(flag, True):

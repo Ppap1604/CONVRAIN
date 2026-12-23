@@ -1,6 +1,6 @@
 # =====================================================================
 # ญี่ปุ่น (คันโต – คันไซ) — ทับเฉพาะค่าที่ต่างจาก default.yaml (ไทย)
-#   python scripts/preprocess_ahi.py --hsd-dir data/Japan/satellite/hsd --out-dir runs/jp/scans --config config/japan.yaml
+#   python worker/preprocess_ahi.py --hsd-dir data/Japan/satellite/hsd --out-dir runs/jp/scans --config config/japan.yaml
 #
 # ฟิสิกส์เดียวกับไทย ต่างกันที่เกณฑ์อุณหภูมิที่ผูกกับความสูงโทรโพพอส:
 #   ยอดเมฆลึกของญี่ปุ่นอุ่นกว่าไทยราว 10 K (โทรโพพอสต่ำกว่า) → เกณฑ์ deep convection / แกน / รอยเมฆ +10 K

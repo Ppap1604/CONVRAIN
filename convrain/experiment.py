@@ -1,11 +1,11 @@
 """
 ฟังก์ชันสำหรับรันย้อนหลัง (replay) ปรับเทียบ และแบ่งข้อมูลตามวัน (Phase 2–6 ในเอกสาร หัวข้อ 15–17)
-ใช้ร่วมกันระหว่างสคริปต์ใน scripts/ และ demo ข้อมูลจำลอง
+ใช้ร่วมกันระหว่างสคริปต์ใน worker/, research/ และ demo ข้อมูลจำลอง
 
     replay_scans      รัน pipeline ทีละ scan แบบเดียวกับ real-time แล้วเก็บผล
     fit_lut           สร้าง rain rate LUT จากคู่ pixel ที่เก็บระหว่าง replay
     split_by_day      แบ่ง train / validation / test ตามวัน (ไม่สุ่มตามแถว, หัวข้อ 10.3)
-การปรับเทียบเวลาฝนเริ่ม / หนักสุด / หยุด อยู่ที่ convrain/scope/calibrate.py (scripts/calibrate_timing.py)
+การปรับเทียบเวลาฝนเริ่ม / หนักสุด / หยุด อยู่ที่ convrain/scope/calibrate.py (research/calibrate_timing.py)
 """
 from __future__ import annotations
 
